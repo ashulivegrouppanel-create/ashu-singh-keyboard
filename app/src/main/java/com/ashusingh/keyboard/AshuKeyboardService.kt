@@ -423,8 +423,23 @@ class AshuKeyboardService : InputMethodService() {
     }
 
     private fun triggerAutoSend(ic: InputConnection) {
-        val sentByAction = ic.performEditorAction(EditorInfo.IME_ACTION_SEND)
-        if (!sentByAction) {
+        val editorAction = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
+            ?: EditorInfo.IME_ACTION_UNSPECIFIED
+
+        var sent = false
+        if (editorAction == EditorInfo.IME_ACTION_SEND ||
+            editorAction == EditorInfo.IME_ACTION_GO ||
+            editorAction == EditorInfo.IME_ACTION_DONE ||
+            editorAction == EditorInfo.IME_ACTION_SEARCH
+        ) {
+            sent = ic.performEditorAction(editorAction)
+        }
+
+        if (!sent) {
+            sent = ic.performEditorAction(EditorInfo.IME_ACTION_SEND)
+        }
+
+        if (!sent) {
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
         }
