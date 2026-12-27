@@ -1,6 +1,7 @@
 package com.ashusingh.keyboard
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
@@ -37,6 +38,21 @@ class AshuKeyboardService : InputMethodService() {
     private var currentLineIndex = 0
     private var currentCharIndex = 0
 
+    // Keyboard ke sabhi buttons track karne ke liye taaki typing highlight dikhe
+    private val keyButtons = mutableMapOf<String, Button>()
+    private var lastHighlightedKey: Button? = null
+
+    // Rainbow / changing color palette (har key press par agla color)
+    private var colorIndex = 0
+    private val rainbowPairs = listOf(
+        intArrayOf(Color.parseColor("#E6FF007F"), Color.parseColor("#E67928CA")), // Pink -> Purple
+        intArrayOf(Color.parseColor("#E600DFD8"), Color.parseColor("#E6007CF0")), // Cyan -> Blue
+        intArrayOf(Color.parseColor("#E6FF4D4D"), Color.parseColor("#E6F9CB28")), // Red -> Yellow
+        intArrayOf(Color.parseColor("#E610B981"), Color.parseColor("#E606B6D4")), // Green -> Teal
+        intArrayOf(Color.parseColor("#E6F97316"), Color.parseColor("#E6EC4899")), // Orange -> Pink
+        intArrayOf(Color.parseColor("#E68B5CF6"), Color.parseColor("#E63B82F6"))  // Violet -> Blue
+    )
+
     // Total 39 Fonts (0..38)
     private var fontStyle = 0
 
@@ -59,36 +75,86 @@ class AshuKeyboardService : InputMethodService() {
                 }
             }
 
-            val rawLine = battleLines[currentLineIndex]
+            val rawLine = battleLines[currentLineIndex].trim()
+            if (rawLine.isEmpty()) {
+                currentLineIndex++
+                currentCharIndex = 0
+                handler.post(this)
+                return
+            }
+
             val hater = prefs.getString("hater_name", "")?.trim().orEmpty()
-            val line = applyFancyFont(if (hater.isNotEmpty()) "$hater $rawLine" else rawLine)
-            val speed = prefs.getInt("typing_speed", 100).toLong()
-            val autoSend = prefs.getBoolean("fb_auto_send", true) // Default ON for auto-send
+            val plainText = if (hater.isNotEmpty()) "$hater $rawLine" else rawLine
+            val line = applyFancyFont(plainText)
+            val speed = prefs.getInt("typing_speed", 80).toLong()
+            val autoSend = prefs.getBoolean("fb_auto_send", true)
 
             if (speed == 0L) {
                 ic.commitText(line, 1)
+                highlightKey("enter")
                 if (autoSend) {
-                    handler.postDelayed({ triggerAutoSend(ic) }, 30L)
+                    triggerAutoSend(ic)
                 }
                 currentLineIndex++
                 currentCharIndex = 0
-                handler.postDelayed(this, 80L)
+                handler.postDelayed(this, 180L)
             } else {
-                // Character-by-character typing for live "typing..." indicator
+                // Character-by-character typing + rainbow button flash
                 if (currentCharIndex < line.length) {
-                    ic.commitText(line[currentCharIndex].toString(), 1)
+                    val ch = line[currentCharIndex]
+                    ic.commitText(ch.toString(), 1)
+                    highlightKey(
+                        if (ch == ' ') "space" else ch.lowercaseChar().toString()
+                    )
                     currentCharIndex++
                     handler.postDelayed(this, speed)
                 } else {
+                    highlightKey("enter")
                     if (autoSend) {
-                        handler.postDelayed({ triggerAutoSend(ic) }, 50L)
+                        triggerAutoSend(ic)
                     }
                     currentCharIndex = 0
                     currentLineIndex++
-                    handler.postDelayed(this, speed + 120L)
+                    handler.postDelayed(this, speed + 220L)
                 }
             }
         }
+    }
+
+    private fun makeRainbowDrawable(): GradientDrawable {
+        val pair = rainbowPairs[colorIndex % rainbowPairs.size]
+        colorIndex++
+        return GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, pair).apply {
+            cornerRadius = 18f
+            setStroke(3, Color.WHITE)
+        }
+    }
+
+    private fun highlightKey(keyId: String) {
+        val btn = keyButtons[keyId] ?: return
+        flashButton(btn)
+    }
+
+    private fun flashButton(btn: Button) {
+        if (lastHighlightedKey != null && lastHighlightedKey != btn) {
+            clearKeyHighlight()
+        }
+        btn.background = makeRainbowDrawable()
+        btn.setTextColor(Color.WHITE)
+        lastHighlightedKey = btn
+        handler.postDelayed({
+            if (lastHighlightedKey == btn) {
+                clearKeyHighlight()
+            }
+        }, 110L)
+    }
+
+    private fun clearKeyHighlight() {
+        lastHighlightedKey?.let { btn ->
+            btn.background = makeKeyDrawable(Color.parseColor("#D9ECEFF1"))
+            btn.setTextColor(Color.parseColor("#111827"))
+        }
+        lastHighlightedKey = null
     }
 
     override fun onCreateInputView(): View = buildKeyboardView()
@@ -99,6 +165,9 @@ class AshuKeyboardService : InputMethodService() {
     }
 
     private fun buildKeyboardView(): View {
+        keyButtons.clear()
+        lastHighlightedKey = null
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(4, 6, 4, 14)
@@ -123,7 +192,7 @@ class AshuKeyboardService : InputMethodService() {
             root.setBackgroundColor(Color.parseColor("#0B0F19"))
         }
 
-        // Top Font Style Toolbar + Battle Play/Stop Button
+        // Top Font Style Toolbar + Battle Play/Stop Button + Edit (🖋️) Button
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -188,6 +257,28 @@ class AshuKeyboardService : InputMethodService() {
             }
         }
         topBar.addView(battleBtn)
+
+        // Edit / Pen button (🖋️) - direct MainActivity / Settings kholne ke liye
+        val editBtn = Button(this).apply {
+            text = "🖋️"
+            textSize = 14f
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.TRANSPARENT)
+            }
+            val size = (34 * resources.displayMetrics.density).toInt()
+            layoutParams = LinearLayout.LayoutParams(size, size).apply { leftMargin = 4 }
+            setPadding(0, 0, 0, 0)
+            setOnClickListener {
+                playFeedback()
+                val intent = packageManager.getLaunchIntentForPackage(packageName)
+                if (intent != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(intent)
+                }
+            }
+        }
+        topBar.addView(editBtn)
         root.addView(topBar)
 
         val keyGap = prefs.getInt("key_gap", 4).coerceAtLeast(3)
@@ -242,11 +333,13 @@ class AshuKeyboardService : InputMethodService() {
                     setMargins(gap, gap, gap, gap)
                 }
                 setPadding(0, 0, 0, 0)
-                setOnClickListener {
+                setOnClickListener { v ->
                     playFeedback()
+                    flashButton(v as Button)
                     currentInputConnection?.commitText(applyFancyFont(outText), 1)
                 }
             }
+            keyButtons[k.lowercase()] = btn
             row.addView(btn)
         }
         parent.addView(row)
@@ -296,11 +389,13 @@ class AshuKeyboardService : InputMethodService() {
                     setMargins(gap, gap, gap, gap)
                 }
                 setPadding(0, 0, 0, 0)
-                setOnClickListener {
+                setOnClickListener { v ->
                     playFeedback()
+                    flashButton(v as Button)
                     currentInputConnection?.commitText(applyFancyFont(outText), 1)
                 }
             }
+            keyButtons[k.lowercase()] = btn
             row.addView(btn)
         }
 
@@ -313,8 +408,9 @@ class AshuKeyboardService : InputMethodService() {
                 setMargins(gap, gap, gap, gap)
             }
             setPadding(0, 0, 0, 0)
-            setOnClickListener {
+            setOnClickListener { v ->
                 playFeedback()
+                flashButton(v as Button)
                 currentInputConnection?.deleteSurroundingText(1, 0)
             }
         }
@@ -356,11 +452,14 @@ class AshuKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.9f).apply {
                 setMargins(gap, gap, gap, gap)
             }
-            setOnClickListener {
+            setOnClickListener { v ->
                 playFeedback()
+                flashButton(v as Button)
                 currentInputConnection?.commitText(",", 1)
             }
         }
+        keyButtons[","] = commaBtn
+
         val emojiBtn = Button(this).apply {
             text = "😊"
             textSize = 16f
@@ -368,8 +467,9 @@ class AshuKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.0f).apply {
                 setMargins(gap, gap, gap, gap)
             }
-            setOnClickListener {
+            setOnClickListener { v ->
                 playFeedback()
+                flashButton(v as Button)
                 currentInputConnection?.commitText("😊", 1)
             }
         }
@@ -383,11 +483,14 @@ class AshuKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 3.2f).apply {
                 setMargins(gap, gap, gap, gap)
             }
-            setOnClickListener {
+            setOnClickListener { v ->
                 playFeedback()
+                flashButton(v as Button)
                 currentInputConnection?.commitText(" ", 1)
             }
         }
+        keyButtons["space"] = spaceBtn
+
         val dotBtn = Button(this).apply {
             text = "."
             textSize = 18f
@@ -396,11 +499,14 @@ class AshuKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.9f).apply {
                 setMargins(gap, gap, gap, gap)
             }
-            setOnClickListener {
+            setOnClickListener { v ->
                 playFeedback()
+                flashButton(v as Button)
                 currentInputConnection?.commitText(".", 1)
             }
         }
+        keyButtons["."] = dotBtn
+
         val enterBtn = Button(this).apply {
             text = "➤"
             textSize = 16f
@@ -409,11 +515,13 @@ class AshuKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.4f).apply {
                 setMargins(gap, gap, gap, gap)
             }
-            setOnClickListener {
+            setOnClickListener { v ->
                 playFeedback()
+                flashButton(v as Button)
                 currentInputConnection?.let { ic -> triggerAutoSend(ic) }
             }
         }
+        keyButtons["enter"] = enterBtn
 
         row.addView(symBtn)
         row.addView(commaBtn)
@@ -425,9 +533,21 @@ class AshuKeyboardService : InputMethodService() {
     }
 
     private fun triggerAutoSend(ic: InputConnection) {
-        // Direct Enter key down/up event for instant WhatsApp send
-        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+        val currentIc = currentInputConnection ?: ic
+        val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
+            ?: EditorInfo.IME_ACTION_UNSPECIFIED
+
+        var sent = false
+        if (action == EditorInfo.IME_ACTION_SEND ||
+            action == EditorInfo.IME_ACTION_GO ||
+            action == EditorInfo.IME_ACTION_DONE
+        ) {
+            sent = currentIc.performEditorAction(action)
+        }
+        if (!sent) {
+            currentIc.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+            currentIc.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+        }
     }
 
     private fun applyFancyFont(input: String): String {
@@ -609,14 +729,16 @@ class AshuKeyboardService : InputMethodService() {
         val uriStr = prefs.getString("battle_file_uri", null) ?: return
         try {
             val uri = Uri.parse(uriStr)
-            val lines = mutableListOf<String>()
-            contentResolver.openInputStream(uri)?.use { stream ->
-                BufferedReader(InputStreamReader(stream)).use { reader ->
-                    reader.forEachLine { line ->
-                        if (line.isNotBlank()) lines.add(line.trim())
-                    }
-                }
-            }
+            val rawText = contentResolver.openInputStream(uri)?.use { stream ->
+                BufferedReader(InputStreamReader(stream)).readText()
+            }.orEmpty()
+
+            // Har line break (\r\n, \n, \r) ko alag line mein todta hai
+            val lines = rawText
+                .split(Regex("\\r?\\n|\\r"))
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+
             if (lines.isNotEmpty()) {
                 battleLines = lines
                 currentLineIndex = 0
@@ -631,6 +753,7 @@ class AshuKeyboardService : InputMethodService() {
 
     private fun stopBattle() {
         isBattleRunning = false
+        clearKeyHighlight()
         handler.removeCallbacks(battleRunnable)
     }
 
