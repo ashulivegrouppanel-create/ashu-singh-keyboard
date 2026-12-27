@@ -68,11 +68,11 @@ class AshuKeyboardService : InputMethodService() {
             if (speed == 0L) {
                 ic.commitText(line, 1)
                 if (autoSend) {
-                    handler.postDelayed({ triggerAutoSend(ic) }, 50L)
+                    handler.postDelayed({ triggerAutoSend(ic) }, 30L)
                 }
                 currentLineIndex++
                 currentCharIndex = 0
-                handler.postDelayed(this, 120L)
+                handler.postDelayed(this, 80L)
             } else {
                 // Character-by-character typing for live "typing..." indicator
                 if (currentCharIndex < line.length) {
@@ -81,11 +81,11 @@ class AshuKeyboardService : InputMethodService() {
                     handler.postDelayed(this, speed)
                 } else {
                     if (autoSend) {
-                        handler.postDelayed({ triggerAutoSend(ic) }, 80L)
+                        handler.postDelayed({ triggerAutoSend(ic) }, 50L)
                     }
                     currentCharIndex = 0
                     currentLineIndex++
-                    handler.postDelayed(this, speed + 150L)
+                    handler.postDelayed(this, speed + 120L)
                 }
             }
         }
@@ -425,30 +425,9 @@ class AshuKeyboardService : InputMethodService() {
     }
 
     private fun triggerAutoSend(ic: InputConnection) {
-        val editorAction = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
-            ?: EditorInfo.IME_ACTION_UNSPECIFIED
-
-        var sent = false
-        if (editorAction == EditorInfo.IME_ACTION_SEND ||
-            editorAction == EditorInfo.IME_ACTION_GO ||
-            editorAction == EditorInfo.IME_ACTION_DONE ||
-            editorAction == EditorInfo.IME_ACTION_SEARCH
-        ) {
-            sent = ic.performEditorAction(editorAction)
-        }
-
-        if (!sent) {
-            sent = ic.performEditorAction(EditorInfo.IME_ACTION_SEND)
-        }
-
-        if (!sent) {
-            sent = sendDefaultEditorAction(true)
-        }
-
-        if (!sent) {
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-        }
+        // Direct Enter key down/up event for instant WhatsApp send
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
     }
 
     private fun applyFancyFont(input: String): String {
