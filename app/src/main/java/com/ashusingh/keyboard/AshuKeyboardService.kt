@@ -534,16 +534,14 @@ class AshuKeyboardService : InputMethodService() {
 
     private fun triggerAutoSend(ic: InputConnection) {
         val currentIc = currentInputConnection ?: ic
-        val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
-            ?: EditorInfo.IME_ACTION_UNSPECIFIED
 
-        var sent = false
-        if (action == EditorInfo.IME_ACTION_SEND ||
-            action == EditorInfo.IME_ACTION_GO ||
-            action == EditorInfo.IME_ACTION_DONE
-        ) {
-            sent = currentIc.performEditorAction(action)
+        // Pehle direct IME_ACTION_SEND try karega (WhatsApp 'Enter is send' ke liye)
+        var sent = currentIc.performEditorAction(EditorInfo.IME_ACTION_SEND)
+
+        if (!sent) {
+            sent = sendDefaultEditorAction(true)
         }
+
         if (!sent) {
             currentIc.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
             currentIc.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
