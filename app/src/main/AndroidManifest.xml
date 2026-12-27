@@ -10,7 +10,7 @@
         android:roundIcon="@drawable/ic_launcher"
         android:label="ASHU SINGH"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
 
         <activity
             android:name=".MainActivity"
