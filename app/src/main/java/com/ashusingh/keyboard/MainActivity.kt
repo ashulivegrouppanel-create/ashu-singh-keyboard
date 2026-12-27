@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -18,6 +19,7 @@ class MainActivity : AppCompatActivity() {
 
     private val PICK_TXT = 101
     private val PICK_WALLPAPER = 102
+    private val PICK_PROFILE = 103
     private val prefs by lazy { getSharedPreferences("ashu_kb_prefs", Context.MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,6 +33,50 @@ class MainActivity : AppCompatActivity() {
             setPadding(48, 64, 48, 96)
         }
         root.addView(layout)
+
+        // Profile Photo (Tap to Change)
+        val profileFrame = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 16)
+        }
+        val profileImg = ImageView(this).apply {
+            val size = (100 * resources.displayMetrics.density).toInt()
+            layoutParams = LinearLayout.LayoutParams(size, size)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1E293B"))
+                setStroke(4, Color.parseColor("#00E5FF"))
+            }
+            clipToOutline = true
+            val savedProfile = prefs.getString("profile_uri", null)
+            if (savedProfile != null) {
+                try {
+                    setImageURI(Uri.parse(savedProfile))
+                } catch (_: Exception) {
+                    setImageResource(android.R.drawable.ic_menu_camera)
+                }
+            } else {
+                setImageResource(android.R.drawable.ic_menu_camera)
+                setPadding(48, 48, 48, 48)
+            }
+            setOnClickListener {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                }
+                startActivityForResult(intent, PICK_PROFILE)
+            }
+        }
+        profileFrame.addView(profileImg)
+        profileFrame.addView(TextView(this).apply {
+            text = "Tap karke Profile Photo lagayein"
+            textSize = 11f
+            setTextColor(Color.parseColor("#64748B"))
+            setPadding(0, 12, 0, 0)
+        })
+        layout.addView(profileFrame)
 
         // Header
         layout.addView(TextView(this).apply {
@@ -203,17 +249,25 @@ class MainActivity : AppCompatActivity() {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } catch (_: Exception) {}
 
-        if (requestCode == PICK_TXT) {
-            prefs.edit()
-                .putString("battle_file_uri", uri.toString())
-                .putString("battle_file_name", uri.lastPathSegment ?: "file.txt")
-                .apply()
-            Toast.makeText(this, "Battle file saved!", Toast.LENGTH_SHORT).show()
-            recreate()
-        } else if (requestCode == PICK_WALLPAPER) {
-            prefs.edit().putString("wallpaper_uri", uri.toString()).apply()
-            Toast.makeText(this, "Wallpaper saved!", Toast.LENGTH_SHORT).show()
-            recreate()
+        when (requestCode) {
+            PICK_TXT -> {
+                prefs.edit()
+                    .putString("battle_file_uri", uri.toString())
+                    .putString("battle_file_name", uri.lastPathSegment ?: "file.txt")
+                    .apply()
+                Toast.makeText(this, "Battle file saved!", Toast.LENGTH_SHORT).show()
+                recreate()
+            }
+            PICK_WALLPAPER -> {
+                prefs.edit().putString("wallpaper_uri", uri.toString()).apply()
+                Toast.makeText(this, "Wallpaper saved!", Toast.LENGTH_SHORT).show()
+                recreate()
+            }
+            PICK_PROFILE -> {
+                prefs.edit().putString("profile_uri", uri.toString()).apply()
+                Toast.makeText(this, "Profile photo saved!", Toast.LENGTH_SHORT).show()
+                recreate()
+            }
         }
     }
 
