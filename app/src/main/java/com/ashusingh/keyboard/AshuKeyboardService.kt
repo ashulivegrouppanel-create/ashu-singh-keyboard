@@ -63,28 +63,29 @@ class AshuKeyboardService : InputMethodService() {
             val hater = prefs.getString("hater_name", "")?.trim().orEmpty()
             val line = applyFancyFont(if (hater.isNotEmpty()) "$hater $rawLine" else rawLine)
             val speed = prefs.getInt("typing_speed", 100).toLong()
-            val autoSend = prefs.getBoolean("fb_auto_send", false)
+            val autoSend = prefs.getBoolean("fb_auto_send", true) // Default ON for auto-send
 
             if (speed == 0L) {
                 ic.commitText(line, 1)
                 if (autoSend) {
-                    triggerAutoSend(ic)
+                    handler.postDelayed({ triggerAutoSend(ic) }, 50L)
                 }
                 currentLineIndex++
                 currentCharIndex = 0
-                handler.postDelayed(this, 10L)
+                handler.postDelayed(this, 120L)
             } else {
+                // Character-by-character typing for live "typing..." indicator
                 if (currentCharIndex < line.length) {
                     ic.commitText(line[currentCharIndex].toString(), 1)
                     currentCharIndex++
                     handler.postDelayed(this, speed)
                 } else {
                     if (autoSend) {
-                        triggerAutoSend(ic)
+                        handler.postDelayed({ triggerAutoSend(ic) }, 80L)
                     }
                     currentCharIndex = 0
                     currentLineIndex++
-                    handler.postDelayed(this, speed)
+                    handler.postDelayed(this, speed + 150L)
                 }
             }
         }
@@ -373,9 +374,10 @@ class AshuKeyboardService : InputMethodService() {
             }
         }
         val spaceBtn = Button(this).apply {
-            text = "SPACE"
+            text = "ASHUㅤ1M࿐"
             isAllCaps = false
             textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(keyTextColor)
             background = makeKeyDrawable(keyBgColor)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 3.2f).apply {
@@ -400,8 +402,8 @@ class AshuKeyboardService : InputMethodService() {
             }
         }
         val enterBtn = Button(this).apply {
-            text = "↵"
-            textSize = 18f
+            text = "➤"
+            textSize = 16f
             setTextColor(keyTextColor)
             background = makeKeyDrawable(keyBgColor)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.4f).apply {
@@ -437,6 +439,10 @@ class AshuKeyboardService : InputMethodService() {
 
         if (!sent) {
             sent = ic.performEditorAction(EditorInfo.IME_ACTION_SEND)
+        }
+
+        if (!sent) {
+            sent = sendDefaultEditorAction(true)
         }
 
         if (!sent) {
