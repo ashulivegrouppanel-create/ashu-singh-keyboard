@@ -17,6 +17,8 @@ import android.os.Vibrator
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -66,8 +68,7 @@ class AshuKeyboardService : InputMethodService() {
             if (speed == 0L) {
                 ic.commitText(line, 1)
                 if (autoSend) {
-                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                    triggerAutoSend(ic)
                 }
                 currentLineIndex++
                 currentCharIndex = 0
@@ -79,8 +80,7 @@ class AshuKeyboardService : InputMethodService() {
                     handler.postDelayed(this, speed)
                 } else {
                     if (autoSend) {
-                        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                        triggerAutoSend(ic)
                     }
                     currentCharIndex = 0
                     currentLineIndex++
@@ -92,7 +92,7 @@ class AshuKeyboardService : InputMethodService() {
 
     override fun onCreateInputView(): View = buildKeyboardView()
 
-    override fun onStartInputView(info: android.view.inputmethod.EditorInfo?, restarting: Boolean) {
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         setInputView(buildKeyboardView())
     }
@@ -409,8 +409,7 @@ class AshuKeyboardService : InputMethodService() {
             }
             setOnClickListener {
                 playFeedback()
-                currentInputConnection?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                currentInputConnection?.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                currentInputConnection?.let { ic -> triggerAutoSend(ic) }
             }
         }
 
@@ -421,6 +420,14 @@ class AshuKeyboardService : InputMethodService() {
         row.addView(dotBtn)
         row.addView(enterBtn)
         parent.addView(row)
+    }
+
+    private fun triggerAutoSend(ic: InputConnection) {
+        val sentByAction = ic.performEditorAction(EditorInfo.IME_ACTION_SEND)
+        if (!sentByAction) {
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+        }
     }
 
     private fun applyFancyFont(input: String): String {
