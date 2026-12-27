@@ -21,8 +21,11 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -34,6 +37,7 @@ class AshuKeyboardService : InputMethodService() {
     private var isShifted = false
     private var isSymbols = false
     private var isBattleRunning = false
+    private var showBgAdjustPanel = false
     private var battleLines: List<String> = emptyList()
     private var currentLineIndex = 0
     private var currentCharIndex = 0
@@ -99,7 +103,6 @@ class AshuKeyboardService : InputMethodService() {
                 currentCharIndex = 0
                 handler.postDelayed(this, 180L)
             } else {
-                // Character-by-character typing + rainbow button flash
                 if (currentCharIndex < line.length) {
                     val ch = line[currentCharIndex]
                     ic.commitText(ch.toString(), 1)
@@ -119,6 +122,16 @@ class AshuKeyboardService : InputMethodService() {
                 }
             }
         }
+    }
+
+    private fun getKeyBgColor(): Int {
+        val alpha = prefs.getInt("key_bg_alpha", 150).coerceIn(0, 240)
+        return Color.argb(alpha, 236, 239, 241)
+    }
+
+    private fun getKeyTextColor(): Int {
+        val alpha = prefs.getInt("key_bg_alpha", 150)
+        return if (alpha < 90) Color.WHITE else Color.parseColor("#111827")
     }
 
     private fun makeRainbowDrawable(): GradientDrawable {
@@ -151,8 +164,8 @@ class AshuKeyboardService : InputMethodService() {
 
     private fun clearKeyHighlight() {
         lastHighlightedKey?.let { btn ->
-            btn.background = makeKeyDrawable(Color.parseColor("#D9ECEFF1"))
-            btn.setTextColor(Color.parseColor("#111827"))
+            btn.background = makeKeyDrawable(getKeyBgColor())
+            btn.setTextColor(getKeyTextColor())
         }
         lastHighlightedKey = null
     }
@@ -168,36 +181,62 @@ class AshuKeyboardService : InputMethodService() {
         keyButtons.clear()
         lastHighlightedKey = null
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(4, 6, 4, 14)
+        val outerFrame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+            setBackgroundColor(Color.parseColor("#0B0F19"))
         }
 
+        // Background Photo Layer (Crop ya Fit ke saath + Dim control)
         val wallUriStr = prefs.getString("wallpaper_uri", null)
+        val bgDim = prefs.getInt("bg_dim", 20).coerceIn(0, 180)
+        val useCenterCrop = prefs.getBoolean("bg_center_crop", true)
+
         if (!wallUriStr.isNullOrEmpty()) {
             try {
                 val uri = Uri.parse(wallUriStr)
                 contentResolver.openInputStream(uri)?.use { stream ->
                     val bitmap = BitmapFactory.decodeStream(stream)
                     if (bitmap != null) {
-                        root.background = BitmapDrawable(resources, bitmap)
-                    } else {
-                        root.setBackgroundColor(Color.BLACK)
+                        val bgImage = ImageView(this).apply {
+                            setImageBitmap(bitmap)
+                            scaleType = if (useCenterCrop) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+                            layoutParams = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                FrameLayout.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                        outerFrame.addView(bgImage)
                     }
                 }
             } catch (_: Exception) {
-                root.setBackgroundColor(Color.BLACK)
             }
-        } else {
-            root.setBackgroundColor(Color.parseColor("#0B0F19"))
         }
 
-        // Top Font Style Toolbar + Battle Play/Stop Button + Edit (🖋️) Button
+        // Background Dark Overlay (kam/zyada adjust karne ke liye)
+        val dimView = View(this).apply {
+            setBackgroundColor(Color.argb(bgDim, 0, 0, 0))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        outerFrame.addView(dimView)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(4, 6, 4, 14)
+        }
+
+        // Top Font Style Toolbar + Battle Play/Stop + Photo Adjust (🖼️) + Edit (🖋️)
+        val topBarAlpha = prefs.getInt("key_bg_alpha", 150).coerceIn(40, 230)
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#E6DCE2EC"))
-            setPadding(10, 6, 10, 6)
+            setBackgroundColor(Color.argb(topBarAlpha, 220, 226, 236))
+            setPadding(8, 6, 8, 6)
         }
 
         val fontScroll = HorizontalScrollView(this).apply {
@@ -247,7 +286,7 @@ class AshuKeyboardService : InputMethodService() {
                 shape = GradientDrawable.OVAL
                 setColor(if (isBattleRunning) Color.parseColor("#EF4444") else Color.TRANSPARENT)
             }
-            val size = (34 * resources.displayMetrics.density).toInt()
+            val size = (32 * resources.displayMetrics.density).toInt()
             layoutParams = LinearLayout.LayoutParams(size, size)
             setPadding(0, 0, 0, 0)
             setOnClickListener {
@@ -258,16 +297,35 @@ class AshuKeyboardService : InputMethodService() {
         }
         topBar.addView(battleBtn)
 
+        // Photo Adjust button (🖼️)
+        val bgEditBtn = Button(this).apply {
+            text = "🖼️"
+            textSize = 13f
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (showBgAdjustPanel) Color.parseColor("#992563EB") else Color.TRANSPARENT)
+            }
+            val size = (32 * resources.displayMetrics.density).toInt()
+            layoutParams = LinearLayout.LayoutParams(size, size).apply { leftMargin = 2 }
+            setPadding(0, 0, 0, 0)
+            setOnClickListener {
+                playFeedback()
+                showBgAdjustPanel = !showBgAdjustPanel
+                setInputView(buildKeyboardView())
+            }
+        }
+        topBar.addView(bgEditBtn)
+
         // Edit / Pen button (🖋️) - direct MainActivity / Settings kholne ke liye
         val editBtn = Button(this).apply {
             text = "🖋️"
-            textSize = 14f
+            textSize = 13f
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.TRANSPARENT)
             }
-            val size = (34 * resources.displayMetrics.density).toInt()
-            layoutParams = LinearLayout.LayoutParams(size, size).apply { leftMargin = 4 }
+            val size = (32 * resources.displayMetrics.density).toInt()
+            layoutParams = LinearLayout.LayoutParams(size, size).apply { leftMargin = 2 }
             setPadding(0, 0, 0, 0)
             setOnClickListener {
                 playFeedback()
@@ -281,13 +339,18 @@ class AshuKeyboardService : InputMethodService() {
         topBar.addView(editBtn)
         root.addView(topBar)
 
+        // Wallpaper & Button Opacity Adjust Panel (jab 🖼️ button dabaye)
+        if (showBgAdjustPanel) {
+            root.addView(buildBgAdjustPanel(dimView))
+        }
+
         val keyGap = prefs.getInt("key_gap", 4).coerceAtLeast(3)
         val kbHeight = prefs.getInt("kb_height", 50)
         val rowHeight = ((kbHeight * 0.92f) * resources.displayMetrics.density).toInt().coerceAtLeast(95)
         val showNumbers = prefs.getBoolean("number_row", true)
 
-        val keyBgColor = Color.parseColor("#D9ECEFF1")
-        val keyTextColor = Color.parseColor("#111827")
+        val keyBgColor = getKeyBgColor()
+        val keyTextColor = getKeyTextColor()
         val blueShiftColor = Color.parseColor("#E62563EB")
 
         if (showNumbers) {
@@ -305,7 +368,120 @@ class AshuKeyboardService : InputMethodService() {
         }
 
         addSpaceRow(root, rowHeight, keyGap, keyBgColor, keyTextColor)
-        return root
+        outerFrame.addView(root)
+        return outerFrame
+    }
+
+    private fun buildBgAdjustPanel(dimView: View): LinearLayout {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#D90F172A"))
+            setPadding(20, 12, 20, 12)
+        }
+
+        // Key Opacity (button ki transparency kam/zyada)
+        val keyRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val keyLabel = TextView(this).apply {
+            text = "Key Opacity:"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(190, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        val keySeek = SeekBar(this).apply {
+            max = 240
+            progress = prefs.getInt("key_bg_alpha", 150).coerceIn(0, 240)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        prefs.edit().putInt("key_bg_alpha", p).apply()
+                        val newBg = makeKeyDrawable(Color.argb(p, 236, 239, 241))
+                        val newText = if (p < 90) Color.WHITE else Color.parseColor("#111827")
+                        keyButtons.values.forEach { btn ->
+                            btn.background = newBg.constantState?.newDrawable()?.mutate() ?: newBg
+                            btn.setTextColor(newText)
+                        }
+                    }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        keyRow.addView(keyLabel)
+        keyRow.addView(keySeek)
+        panel.addView(keyRow)
+
+        // Photo Dim (photo dark/bright adjust)
+        val dimRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val dimLabel = TextView(this).apply {
+            text = "Photo Dim:"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(190, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        val dimSeek = SeekBar(this).apply {
+            max = 180
+            progress = prefs.getInt("bg_dim", 20).coerceIn(0, 180)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        prefs.edit().putInt("bg_dim", p).apply()
+                        dimView.setBackgroundColor(Color.argb(p, 0, 0, 0))
+                    }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        dimRow.addView(dimLabel)
+        dimRow.addView(dimSeek)
+        panel.addView(dimRow)
+
+        // Crop vs Fit toggle + Close button
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 8, 0, 0)
+        }
+        val useCrop = prefs.getBoolean("bg_center_crop", true)
+        val cropBtn = Button(this).apply {
+            text = if (useCrop) "Mode: Fill (Crop)" else "Mode: Full (Fit)"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = makeKeyDrawable(Color.parseColor("#2563EB"))
+            layoutParams = LinearLayout.LayoutParams(0, 74, 1f).apply { rightMargin = 10 }
+            setOnClickListener {
+                playFeedback()
+                prefs.edit().putBoolean("bg_center_crop", !useCrop).apply()
+                setInputView(buildKeyboardView())
+            }
+        }
+        val doneBtn = Button(this).apply {
+            text = "Done"
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = makeKeyDrawable(Color.parseColor("#10B981"))
+            layoutParams = LinearLayout.LayoutParams(150, 74)
+            setOnClickListener {
+                playFeedback()
+                showBgAdjustPanel = false
+                setInputView(buildKeyboardView())
+            }
+        }
+        btnRow.addView(cropBtn)
+        btnRow.addView(doneBtn)
+        panel.addView(btnRow)
+
+        return panel
     }
 
     private fun addKeyRow(
@@ -535,7 +711,6 @@ class AshuKeyboardService : InputMethodService() {
     private fun triggerAutoSend(ic: InputConnection) {
         val currentIc = currentInputConnection ?: ic
 
-        // Pehle direct IME_ACTION_SEND try karega (WhatsApp 'Enter is send' ke liye)
         var sent = currentIc.performEditorAction(EditorInfo.IME_ACTION_SEND)
 
         if (!sent) {
@@ -731,7 +906,6 @@ class AshuKeyboardService : InputMethodService() {
                 BufferedReader(InputStreamReader(stream)).readText()
             }.orEmpty()
 
-            // Har line break (\r\n, \n, \r) ko alag line mein todta hai
             val lines = rawText
                 .split(Regex("\\r?\\n|\\r"))
                 .map { it.trim() }
