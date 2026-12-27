@@ -3,6 +3,7 @@ package com.ashusingh.keyboard
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
@@ -17,6 +18,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.widget.Button
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.BufferedReader
@@ -32,6 +34,9 @@ class AshuKeyboardService : InputMethodService() {
     private var battleLines: List<String> = emptyList()
     private var currentLineIndex = 0
     private var currentCharIndex = 0
+
+    // Total 39 Fonts (0..38)
+    private var fontStyle = 0
 
     private val battleRunnable = object : Runnable {
         override fun run() {
@@ -54,12 +59,11 @@ class AshuKeyboardService : InputMethodService() {
 
             val rawLine = battleLines[currentLineIndex]
             val hater = prefs.getString("hater_name", "")?.trim().orEmpty()
-            val line = if (hater.isNotEmpty()) "$hater $rawLine" else rawLine
+            val line = applyFancyFont(if (hater.isNotEmpty()) "$hater $rawLine" else rawLine)
             val speed = prefs.getInt("typing_speed", 100).toLong()
             val autoSend = prefs.getBoolean("fb_auto_send", false)
 
             if (speed == 0L) {
-                // 0 ms par ekdam instant (poori line ek sath) type aur send karega
                 ic.commitText(line, 1)
                 if (autoSend) {
                     ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
@@ -67,10 +71,8 @@ class AshuKeyboardService : InputMethodService() {
                 }
                 currentLineIndex++
                 currentCharIndex = 0
-                // Next line ke liye 10ms (1 centisecond) ka gap
                 handler.postDelayed(this, 10L)
             } else {
-                // 1ms se 300ms par character-by-character speed se type karega
                 if (currentCharIndex < line.length) {
                     ic.commitText(line[currentCharIndex].toString(), 1)
                     currentCharIndex++
@@ -88,9 +90,7 @@ class AshuKeyboardService : InputMethodService() {
         }
     }
 
-    override fun onCreateInputView(): View {
-        return buildKeyboardView()
-    }
+    override fun onCreateInputView(): View = buildKeyboardView()
 
     override fun onStartInputView(info: android.view.inputmethod.EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
@@ -98,15 +98,11 @@ class AshuKeyboardService : InputMethodService() {
     }
 
     private fun buildKeyboardView(): View {
-        val themeName = prefs.getString("theme_name", "AMOLED Black") ?: "AMOLED Black"
-        val (bgColor, keyBgColor, keyTextColor, accentColor) = getThemeColors(themeName)
-
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(4, 6, 4, 12)
+            setPadding(4, 6, 4, 14)
         }
 
-        // Apply custom wallpaper if set
         val wallUriStr = prefs.getString("wallpaper_uri", null)
         if (!wallUriStr.isNullOrEmpty()) {
             try {
@@ -116,85 +112,107 @@ class AshuKeyboardService : InputMethodService() {
                     if (bitmap != null) {
                         root.background = BitmapDrawable(resources, bitmap)
                     } else {
-                        root.setBackgroundColor(bgColor)
+                        root.setBackgroundColor(Color.BLACK)
                     }
                 }
             } catch (_: Exception) {
-                root.setBackgroundColor(bgColor)
+                root.setBackgroundColor(Color.BLACK)
             }
         } else {
-            root.setBackgroundColor(bgColor)
+            root.setBackgroundColor(Color.parseColor("#0B0F19"))
         }
 
-        // Top toolbar with Battle Mode Start/Stop button
-        val toolbar = LinearLayout(this).apply {
+        // Top Font Style Toolbar + Battle Play/Stop Button
+        val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(12, 4, 12, 6)
+            setBackgroundColor(Color.parseColor("#E6DCE2EC"))
+            setPadding(10, 6, 10, 6)
         }
-        val titleView = TextView(this).apply {
-            text = "ASHU SINGH"
-            textSize = 12f
-            setTextColor(accentColor)
+
+        val fontScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val battleBtn = Button(this).apply {
-            text = if (isBattleRunning) "STOP" else "BATTLE"
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply {
-                setColor(if (isBattleRunning) Color.parseColor("#EF4444") else accentColor)
-                cornerRadius = 16f
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                (28 * resources.displayMetrics.density).toInt()
-            )
-            setPadding(24, 0, 24, 0)
-            setOnClickListener {
-                if (isBattleRunning) {
-                    stopBattle()
-                    text = "BATTLE"
-                    background = GradientDrawable().apply {
-                        setColor(accentColor)
-                        cornerRadius = 16f
-                    }
-                } else {
-                    startBattle()
-                    if (isBattleRunning) {
-                        text = "STOP"
-                        background = GradientDrawable().apply {
-                            setColor(Color.parseColor("#EF4444"))
-                            cornerRadius = 16f
-                        }
-                    }
+        val fontRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val fontLabels = listOf(
+            "Aa", "𝐁", "𝐼", "Ⓑ", "𝔻", "𝙼", "Ｗ",
+            "𝑩", "𝒮", "𝓐", "𝔉", "𝕭", "𝗔", "ᴀ", "🅂", "🅑", "🅰", "U̲", "S̶",
+            "𝖠", "𝘈", "𝘼", "⒜", "U̳", "O̅", "S̷", "Ḋ", "T̃", "W̰",
+            "O̿", "X͓", "Z͛", "R̊", "✦", "★", "•", "»", "[]", "❖"
+        )
+        fontLabels.forEachIndexed { idx, label ->
+            val fBtn = TextView(this).apply {
+                text = label
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(if (fontStyle == idx) Color.WHITE else Color.parseColor("#E2E8F0"))
+                val size = (32 * resources.displayMetrics.density).toInt()
+                layoutParams = LinearLayout.LayoutParams(size, size).apply { rightMargin = 8 }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(if (fontStyle == idx) Color.parseColor("#2563EB") else Color.parseColor("#CC1E293B"))
+                }
+                setOnClickListener {
+                    playFeedback()
+                    fontStyle = idx
+                    setInputView(buildKeyboardView())
                 }
             }
+            fontRow.addView(fBtn)
         }
-        toolbar.addView(titleView)
-        toolbar.addView(battleBtn)
-        root.addView(toolbar)
+        fontScroll.addView(fontRow)
+        topBar.addView(fontScroll)
 
-        val keyGap = prefs.getInt("key_gap", 3)
+        // Battle Mode Play/Stop button (▷ / ■)
+        val battleBtn = Button(this).apply {
+            text = if (isBattleRunning) "■" else "▷"
+            textSize = 14f
+            setTextColor(if (isBattleRunning) Color.WHITE else Color.parseColor("#1E293B"))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (isBattleRunning) Color.parseColor("#EF4444") else Color.TRANSPARENT)
+            }
+            val size = (34 * resources.displayMetrics.density).toInt()
+            layoutParams = LinearLayout.LayoutParams(size, size)
+            setPadding(0, 0, 0, 0)
+            setOnClickListener {
+                playFeedback()
+                if (isBattleRunning) stopBattle() else startBattle()
+                setInputView(buildKeyboardView())
+            }
+        }
+        topBar.addView(battleBtn)
+        root.addView(topBar)
+
+        val keyGap = prefs.getInt("key_gap", 4).coerceAtLeast(3)
         val kbHeight = prefs.getInt("kb_height", 50)
-        val rowHeight = ((kbHeight * 0.9f) * resources.displayMetrics.density).toInt().coerceAtLeast(90)
+        val rowHeight = ((kbHeight * 0.92f) * resources.displayMetrics.density).toInt().coerceAtLeast(95)
         val showNumbers = prefs.getBoolean("number_row", true)
 
+        val keyBgColor = Color.parseColor("#D9ECEFF1")
+        val keyTextColor = Color.parseColor("#111827")
+        val blueShiftColor = Color.parseColor("#E62563EB")
+
         if (showNumbers) {
-            addKeyRow(root, listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"), rowHeight - 15, keyGap, keyBgColor, keyTextColor)
+            addKeyRow(root, listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"), rowHeight - 10, keyGap, keyBgColor, keyTextColor)
         }
 
         if (!isSymbols) {
             addKeyRow(root, listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"), rowHeight, keyGap, keyBgColor, keyTextColor)
             addKeyRow(root, listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"), rowHeight, keyGap, keyBgColor, keyTextColor)
-            addBottomAlphaRow(root, listOf("z", "x", "c", "v", "b", "n", "m"), rowHeight, keyGap, keyBgColor, keyTextColor, accentColor)
+            addBottomAlphaRow(root, listOf("z", "x", "c", "v", "b", "n", "m"), rowHeight, keyGap, keyBgColor, keyTextColor, blueShiftColor)
         } else {
             addKeyRow(root, listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/"), rowHeight, keyGap, keyBgColor, keyTextColor)
             addKeyRow(root, listOf("*", "\"", "'", ":", ";", "!", "?", "~", "`", "|"), rowHeight, keyGap, keyBgColor, keyTextColor)
-            addBottomAlphaRow(root, listOf("%", "^", "=", "{", "}", "[", "]"), rowHeight, keyGap, keyBgColor, keyTextColor, accentColor)
+            addBottomAlphaRow(root, listOf("%", "^", "=", "{", "}", "[", "]"), rowHeight, keyGap, keyBgColor, keyTextColor, blueShiftColor)
         }
 
-        addSpaceRow(root, rowHeight, keyGap, keyBgColor, keyTextColor, accentColor)
+        addSpaceRow(root, rowHeight, keyGap, keyBgColor, keyTextColor)
         return root
     }
 
@@ -211,11 +229,12 @@ class AshuKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, heightPx)
         }
         for (k in keys) {
-            val label = if (isShifted && !isSymbols) k.uppercase() else k
+            val outText = if (isShifted && !isSymbols) k.uppercase() else k
             val btn = Button(this).apply {
-                text = label
+                text = k.uppercase()
                 isAllCaps = false
-                textSize = 18f
+                textSize = 17f
+                typeface = Typeface.DEFAULT_BOLD
                 setTextColor(keyTextColor)
                 background = makeKeyDrawable(keyBgColor)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
@@ -224,7 +243,7 @@ class AshuKeyboardService : InputMethodService() {
                 setPadding(0, 0, 0, 0)
                 setOnClickListener {
                     playFeedback()
-                    currentInputConnection?.commitText(label, 1)
+                    currentInputConnection?.commitText(applyFancyFont(outText), 1)
                 }
             }
             row.addView(btn)
@@ -239,7 +258,7 @@ class AshuKeyboardService : InputMethodService() {
         gap: Int,
         keyBgColor: Int,
         keyTextColor: Int,
-        accentColor: Int
+        blueShiftColor: Int
     ) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -247,10 +266,10 @@ class AshuKeyboardService : InputMethodService() {
         }
 
         val shiftBtn = Button(this).apply {
-            text = if (isShifted) "⬆" else "⇧"
-            textSize = 16f
-            setTextColor(if (isShifted) accentColor else keyTextColor)
-            background = makeKeyDrawable(keyBgColor)
+            text = "⬆"
+            textSize = 17f
+            setTextColor(Color.WHITE)
+            background = makeKeyDrawable(if (isShifted) blueShiftColor else Color.parseColor("#E63B82F6"))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.4f).apply {
                 setMargins(gap, gap, gap, gap)
             }
@@ -264,11 +283,12 @@ class AshuKeyboardService : InputMethodService() {
         row.addView(shiftBtn)
 
         for (k in keys) {
-            val label = if (isShifted && !isSymbols) k.uppercase() else k
+            val outText = if (isShifted && !isSymbols) k.uppercase() else k
             val btn = Button(this).apply {
-                text = label
+                text = k.uppercase()
                 isAllCaps = false
-                textSize = 18f
+                textSize = 17f
+                typeface = Typeface.DEFAULT_BOLD
                 setTextColor(keyTextColor)
                 background = makeKeyDrawable(keyBgColor)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
@@ -277,7 +297,7 @@ class AshuKeyboardService : InputMethodService() {
                 setPadding(0, 0, 0, 0)
                 setOnClickListener {
                     playFeedback()
-                    currentInputConnection?.commitText(label, 1)
+                    currentInputConnection?.commitText(applyFancyFont(outText), 1)
                 }
             }
             row.addView(btn)
@@ -306,8 +326,7 @@ class AshuKeyboardService : InputMethodService() {
         heightPx: Int,
         gap: Int,
         keyBgColor: Int,
-        keyTextColor: Int,
-        accentColor: Int
+        keyTextColor: Int
     ) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -315,11 +334,11 @@ class AshuKeyboardService : InputMethodService() {
         }
 
         val symBtn = Button(this).apply {
-            text = if (isSymbols) "ABC" else "?123"
+            text = if (isSymbols) "ABC" else "123"
             textSize = 13f
             setTextColor(keyTextColor)
             background = makeKeyDrawable(keyBgColor)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.5f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.3f).apply {
                 setMargins(gap, gap, gap, gap)
             }
             setOnClickListener {
@@ -333,7 +352,7 @@ class AshuKeyboardService : InputMethodService() {
             textSize = 18f
             setTextColor(keyTextColor)
             background = makeKeyDrawable(keyBgColor)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.9f).apply {
                 setMargins(gap, gap, gap, gap)
             }
             setOnClickListener {
@@ -341,13 +360,25 @@ class AshuKeyboardService : InputMethodService() {
                 currentInputConnection?.commitText(",", 1)
             }
         }
+        val emojiBtn = Button(this).apply {
+            text = "😊"
+            textSize = 16f
+            background = makeKeyDrawable(keyBgColor)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.0f).apply {
+                setMargins(gap, gap, gap, gap)
+            }
+            setOnClickListener {
+                playFeedback()
+                currentInputConnection?.commitText("😊", 1)
+            }
+        }
         val spaceBtn = Button(this).apply {
-            text = "ASHU SINGH"
+            text = "SPACE"
             isAllCaps = false
-            textSize = 12f
+            textSize = 13f
             setTextColor(keyTextColor)
             background = makeKeyDrawable(keyBgColor)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 4f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 3.2f).apply {
                 setMargins(gap, gap, gap, gap)
             }
             setOnClickListener {
@@ -360,7 +391,7 @@ class AshuKeyboardService : InputMethodService() {
             textSize = 18f
             setTextColor(keyTextColor)
             background = makeKeyDrawable(keyBgColor)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.9f).apply {
                 setMargins(gap, gap, gap, gap)
             }
             setOnClickListener {
@@ -371,9 +402,9 @@ class AshuKeyboardService : InputMethodService() {
         val enterBtn = Button(this).apply {
             text = "↵"
             textSize = 18f
-            setTextColor(Color.WHITE)
-            background = makeKeyDrawable(accentColor)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.5f).apply {
+            setTextColor(keyTextColor)
+            background = makeKeyDrawable(keyBgColor)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.4f).apply {
                 setMargins(gap, gap, gap, gap)
             }
             setOnClickListener {
@@ -385,10 +416,186 @@ class AshuKeyboardService : InputMethodService() {
 
         row.addView(symBtn)
         row.addView(commaBtn)
+        row.addView(emojiBtn)
         row.addView(spaceBtn)
         row.addView(dotBtn)
         row.addView(enterBtn)
         parent.addView(row)
+    }
+
+    private fun applyFancyFont(input: String): String {
+        if (fontStyle == 0) return input
+        val sb = StringBuilder()
+        for (c in input) {
+            sb.append(
+                when (fontStyle) {
+                    1 -> mapBold(c)
+                    2 -> mapItalic(c)
+                    3 -> mapBubble(c)
+                    4 -> mapDouble(c)
+                    5 -> mapMono(c)
+                    6 -> mapWide(c)
+                    7 -> mapBoldItalic(c)
+                    8 -> mapScript(c)
+                    9 -> mapBoldScript(c)
+                    10 -> mapFraktur(c)
+                    11 -> mapBoldFraktur(c)
+                    12 -> mapSansBold(c)
+                    13 -> mapSmallCaps(c)
+                    14 -> mapSquare(c)
+                    15 -> mapFilledCircle(c)
+                    16 -> mapFilledSquare(c)
+                    17 -> "$c\u0332"
+                    18 -> "$c\u0336"
+                    19 -> mapSans(c)
+                    20 -> mapSansItalic(c)
+                    21 -> mapSansBoldItalic(c)
+                    22 -> mapParen(c)
+                    23 -> "$c\u0333"
+                    24 -> "$c\u0305"
+                    25 -> "$c\u0337"
+                    26 -> "$c\u0307"
+                    27 -> "$c\u0303"
+                    28 -> "$c\u0330"
+                    29 -> "$c\u033F"
+                    30 -> "$c\u0353"
+                    31 -> "$c\u035B"
+                    32 -> "$c\u030A"
+                    33 -> if (c != ' ') "$c✦" else " "
+                    34 -> if (c != ' ') "$c★" else " "
+                    35 -> if (c != ' ') "$c•" else " "
+                    36 -> if (c != ' ') "$c»" else " "
+                    37 -> if (c != ' ') "[$c]" else " "
+                    38 -> if (c != ' ') "$c❖" else " "
+                    else -> c.toString()
+                }
+            )
+        }
+        return sb.toString()
+    }
+
+    private fun mapBold(c: Char): String = when (c) {
+        in 'A'..'Z' -> String(Character.toChars(0x1D400 + (c - 'A')))
+        in 'a'..'z' -> String(Character.toChars(0x1D41A + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapItalic(c: Char): String = when (c) {
+        in 'A'..'Z' -> String(Character.toChars(0x1D434 + (c - 'A')))
+        in 'a'..'z' -> if (c == 'h') "ℎ" else String(Character.toChars(0x1D44E + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapBubble(c: Char): String = when (c) {
+        in 'A'..'Z' -> String(Character.toChars(0x24B6 + (c - 'A')))
+        in 'a'..'z' -> String(Character.toChars(0x24D0 + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapDouble(c: Char): String = when (c) {
+        in 'A'..'Z' -> String(Character.toChars(0x1D538 + (c - 'A')))
+        in 'a'..'z' -> String(Character.toChars(0x1D552 + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapMono(c: Char): String = when (c) {
+        in 'A'..'Z' -> String(Character.toChars(0x1D670 + (c - 'A')))
+        in 'a'..'z' -> String(Character.toChars(0x1D68A + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapWide(c: Char): String = when (c) {
+        in '!'..'~' -> String(Character.toChars(0xFF01 + (c - '!')))
+        else -> c.toString()
+    }
+
+    private fun mapBoldItalic(c: Char): String = when (c) {
+        in 'A'..'Z' -> String(Character.toChars(0x1D468 + (c - 'A')))
+        in 'a'..'z' -> String(Character.toChars(0x1D482 + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapScript(c: Char): String = when (c) {
+        'B' -> "ℬ"; 'E' -> "ℰ"; 'F' -> "ℱ"; 'H' -> "ℋ"; 'I' -> "ℐ"
+        'L' -> "ℒ"; 'M' -> "ℳ"; 'R' -> "ℛ"
+        'e' -> "ℯ"; 'g' -> "ℊ"; 'o' -> "ℴ"
+        in 'A'..'Z' -> String(Character.toChars(0x1D49C + (c - 'A')))
+        in 'a'..'z' -> String(Character.toChars(0x1D4B6 + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapBoldScript(c: Char): String = when (c) {
+        in 'A'..'Z' -> String(Character.toChars(0x1D4D0 + (c - 'A')))
+        in 'a'..'z' -> String(Character.toChars(0x1D4EA + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapFraktur(c: Char): String = when (c) {
+        'C' -> "ℭ"; 'H' -> "ℌ"; 'I' -> "ℑ"; 'R' -> "ℜ"; 'Z' -> "ℨ"
+        in 'A'..'Z' -> String(Character.toChars(0x1D504 + (c - 'A')))
+        in 'a'..'z' -> String(Character.toChars(0x1D51E + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapBoldFraktur(c: Char): String = when (c) {
+        in 'A'..'Z' -> String(Character.toChars(0x1D56C + (c - 'A')))
+        in 'a'..'z' -> String(Character.toChars(0x1D586 + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapSansBold(c: Char): String = when (c) {
+        in 'A'..'Z' -> String(Character.toChars(0x1D5D4 + (c - 'A')))
+        in 'a'..'z' -> String(Character.toChars(0x1D5EE + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapSans(c: Char): String = when (c) {
+        in 'A'..'Z' -> String(Character.toChars(0x1D5A0 + (c - 'A')))
+        in 'a'..'z' -> String(Character.toChars(0x1D5BA + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapSansItalic(c: Char): String = when (c) {
+        in 'A'..'Z' -> String(Character.toChars(0x1D608 + (c - 'A')))
+        in 'a'..'z' -> String(Character.toChars(0x1D622 + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapSansBoldItalic(c: Char): String = when (c) {
+        in 'A'..'Z' -> String(Character.toChars(0x1D63C + (c - 'A')))
+        in 'a'..'z' -> String(Character.toChars(0x1D656 + (c - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapParen(c: Char): String = when (val l = c.lowercaseChar()) {
+        in 'a'..'z' -> String(Character.toChars(0x249C + (l - 'a')))
+        else -> c.toString()
+    }
+
+    private fun mapSmallCaps(c: Char): String {
+        val map = mapOf(
+            'a' to "ᴀ", 'b' to "ʙ", 'c' to "ᴄ", 'd' to "ᴅ", 'e' to "ᴇ", 'f' to "ꜰ",
+            'g' to "ɢ", 'h' to "ʜ", 'i' to "ɪ", 'j' to "ᴊ", 'k' to "ᴋ", 'l' to "ʟ",
+            'm' to "ᴍ", 'n' to "ɴ", 'o' to "ᴏ", 'p' to "ᴘ", 'q' to "ǫ", 'r' to "ʀ",
+            's' to "s", 't' to "ᴛ", 'u' to "ᴜ", 'v' to "ᴠ", 'w' to "ᴡ", 'x' to "x",
+            'y' to "ʏ", 'z' to "ᴢ"
+        )
+        return map[c.lowercaseChar()] ?: c.toString()
+    }
+
+    private fun mapSquare(c: Char): String = when (val u = c.uppercaseChar()) {
+        in 'A'..'Z' -> String(Character.toChars(0x1F130 + (u - 'A')))
+        else -> c.toString()
+    }
+
+    private fun mapFilledCircle(c: Char): String = when (val u = c.uppercaseChar()) {
+        in 'A'..'Z' -> String(Character.toChars(0x1F150 + (u - 'A')))
+        else -> c.toString()
+    }
+
+    private fun mapFilledSquare(c: Char): String = when (val u = c.uppercaseChar()) {
+        in 'A'..'Z' -> String(Character.toChars(0x1F170 + (u - 'A')))
+        else -> c.toString()
     }
 
     private fun startBattle() {
@@ -437,30 +644,9 @@ class AshuKeyboardService : InputMethodService() {
         }
     }
 
-    private fun makeKeyDrawable(color: Int): GradientDrawable {
-        return GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = 12f
-        }
-    }
-
-    private data class ThemePalette(val bg: Int, val keyBg: Int, val text: Int, val accent: Int)
-
-    private fun getThemeColors(name: String): ThemePalette {
-        return when (name) {
-            "Gboard White" -> ThemePalette(Color.parseColor("#ECEFF1"), Color.parseColor("#FFFFFF"), Color.parseColor("#1F2937"), Color.parseColor("#0284C7"))
-            "Neon Cyan" -> ThemePalette(Color.parseColor("#04151F"), Color.parseColor("#0B2A3A"), Color.parseColor("#E0F2FE"), Color.parseColor("#00E5FF"))
-            "Cyber Purple" -> ThemePalette(Color.parseColor("#12091E"), Color.parseColor("#25153B"), Color.parseColor("#F3E8FF"), Color.parseColor("#A855F7"))
-            "Fire Red" -> ThemePalette(Color.parseColor("#1C0A0A"), Color.parseColor("#351414"), Color.parseColor("#FEE2E2"), Color.parseColor("#EF4444"))
-            "Emerald Green" -> ThemePalette(Color.parseColor("#051914"), Color.parseColor("#0D3329"), Color.parseColor("#D1FAE5"), Color.parseColor("#10B981"))
-            "Ocean Blue" -> ThemePalette(Color.parseColor("#061326"), Color.parseColor("#0F2747"), Color.parseColor("#DBEAFE"), Color.parseColor("#3B82F6"))
-            "Gold Dark" -> ThemePalette(Color.parseColor("#161206"), Color.parseColor("#2C240E"), Color.parseColor("#FEF3C7"), Color.parseColor("#F59E0B"))
-            "Pink Glow" -> ThemePalette(Color.parseColor("#1C0915"), Color.parseColor("#36132A"), Color.parseColor("#FCE7F3"), Color.parseColor("#EC4899"))
-            "Sunset Orange" -> ThemePalette(Color.parseColor("#1C0F06"), Color.parseColor("#361E0D"), Color.parseColor("#FFEDD5"), Color.parseColor("#F97316"))
-            "Midnight Slate" -> ThemePalette(Color.parseColor("#0F172A"), Color.parseColor("#1E293B"), Color.parseColor("#F1F5F9"), Color.parseColor("#38BDF8"))
-            "Matrix Green" -> ThemePalette(Color.parseColor("#020A04"), Color.parseColor("#061C0B"), Color.parseColor("#4ADE80"), Color.parseColor("#22C55E"))
-            else -> ThemePalette(Color.parseColor("#000000"), Color.parseColor("#1A1A1A"), Color.parseColor("#FFFFFF"), Color.parseColor("#00E5FF"))
-        }
+    private fun makeKeyDrawable(color: Int): GradientDrawable = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = 18f
     }
 
     override fun onDestroy() {
