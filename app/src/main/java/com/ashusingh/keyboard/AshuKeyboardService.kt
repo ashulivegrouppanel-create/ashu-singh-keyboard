@@ -3,7 +3,10 @@ package com.ashusingh.keyboard
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.graphics.BlendMode
+import android.graphics.BlendModeColorFilter
 import android.graphics.Color
+import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
@@ -21,9 +24,7 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.Button
-import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -134,6 +135,21 @@ class AshuKeyboardService : InputMethodService() {
         return if (alpha < 90) Color.WHITE else Color.parseColor("#111827")
     }
 
+    private fun applyBgDim(drawable: BitmapDrawable, dimAlpha: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            drawable.colorFilter = BlendModeColorFilter(
+                Color.argb(dimAlpha, 0, 0, 0),
+                BlendMode.SRC_ATOP
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            drawable.setColorFilter(
+                Color.argb(dimAlpha, 0, 0, 0),
+                PorterDuff.Mode.SRC_ATOP
+            )
+        }
+    }
+
     private fun makeRainbowDrawable(): GradientDrawable {
         val pair = rainbowPairs[colorIndex % rainbowPairs.size]
         colorIndex++
@@ -181,7 +197,9 @@ class AshuKeyboardService : InputMethodService() {
         keyButtons.clear()
         lastHighlightedKey = null
 
-        val outerFrame = FrameLayout(this).apply {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(4, 6, 4, 14)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -189,45 +207,22 @@ class AshuKeyboardService : InputMethodService() {
             setBackgroundColor(Color.parseColor("#0B0F19"))
         }
 
-        // Background Photo Layer (Crop ya Fit ke saath + Dim control)
+        // Background Photo seedha root par lagayein (taaki keyboard stretch na ho)
         val wallUriStr = prefs.getString("wallpaper_uri", null)
         val bgDim = prefs.getInt("bg_dim", 20).coerceIn(0, 180)
-        val useCenterCrop = prefs.getBoolean("bg_center_crop", true)
-
         if (!wallUriStr.isNullOrEmpty()) {
             try {
                 val uri = Uri.parse(wallUriStr)
                 contentResolver.openInputStream(uri)?.use { stream ->
                     val bitmap = BitmapFactory.decodeStream(stream)
                     if (bitmap != null) {
-                        val bgImage = ImageView(this).apply {
-                            setImageBitmap(bitmap)
-                            scaleType = if (useCenterCrop) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
-                            layoutParams = FrameLayout.LayoutParams(
-                                FrameLayout.LayoutParams.MATCH_PARENT,
-                                FrameLayout.LayoutParams.MATCH_PARENT
-                            )
-                        }
-                        outerFrame.addView(bgImage)
+                        val drawable = BitmapDrawable(resources, bitmap)
+                        applyBgDim(drawable, bgDim)
+                        root.background = drawable
                     }
                 }
             } catch (_: Exception) {
             }
-        }
-
-        // Background Dark Overlay (kam/zyada adjust karne ke liye)
-        val dimView = View(this).apply {
-            setBackgroundColor(Color.argb(bgDim, 0, 0, 0))
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        }
-        outerFrame.addView(dimView)
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(4, 6, 4, 14)
         }
 
         // Top Font Style Toolbar + Battle Play/Stop + Photo Adjust (🖼️) + Edit (🖋️)
@@ -339,9 +334,8 @@ class AshuKeyboardService : InputMethodService() {
         topBar.addView(editBtn)
         root.addView(topBar)
 
-        // Wallpaper & Button Opacity Adjust Panel (jab 🖼️ button dabaye)
         if (showBgAdjustPanel) {
-            root.addView(buildBgAdjustPanel(dimView))
+            root.addView(buildBgAdjustPanel(root))
         }
 
         val keyGap = prefs.getInt("key_gap", 4).coerceAtLeast(3)
@@ -368,11 +362,10 @@ class AshuKeyboardService : InputMethodService() {
         }
 
         addSpaceRow(root, rowHeight, keyGap, keyBgColor, keyTextColor)
-        outerFrame.addView(root)
-        return outerFrame
+        return root
     }
 
-    private fun buildBgAdjustPanel(dimView: View): LinearLayout {
+    private fun buildBgAdjustPanel(rootView: View): LinearLayout {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#D90F172A"))
@@ -433,7 +426,10 @@ class AshuKeyboardService : InputMethodService() {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                     if (fromUser) {
                         prefs.edit().putInt("bg_dim", p).apply()
-                        dimView.setBackgroundColor(Color.argb(p, 0, 0, 0))
+                        val bg = rootView.background
+                        if (bg is BitmapDrawable) {
+                            applyBgDim(bg, p)
+                        }
                     }
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
@@ -444,42 +440,23 @@ class AshuKeyboardService : InputMethodService() {
         dimRow.addView(dimSeek)
         panel.addView(dimRow)
 
-        // Crop vs Fit toggle + Close button
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 8, 0, 0)
-        }
-        val useCrop = prefs.getBoolean("bg_center_crop", true)
-        val cropBtn = Button(this).apply {
-            text = if (useCrop) "Mode: Fill (Crop)" else "Mode: Full (Fit)"
-            textSize = 11f
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            background = makeKeyDrawable(Color.parseColor("#2563EB"))
-            layoutParams = LinearLayout.LayoutParams(0, 74, 1f).apply { rightMargin = 10 }
-            setOnClickListener {
-                playFeedback()
-                prefs.edit().putBoolean("bg_center_crop", !useCrop).apply()
-                setInputView(buildKeyboardView())
-            }
-        }
+        // Done button
         val doneBtn = Button(this).apply {
             text = "Done"
             textSize = 11f
             isAllCaps = false
             setTextColor(Color.WHITE)
             background = makeKeyDrawable(Color.parseColor("#10B981"))
-            layoutParams = LinearLayout.LayoutParams(150, 74)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 74).apply {
+                topMargin = 8
+            }
             setOnClickListener {
                 playFeedback()
                 showBgAdjustPanel = false
                 setInputView(buildKeyboardView())
             }
         }
-        btnRow.addView(cropBtn)
-        btnRow.addView(doneBtn)
-        panel.addView(btnRow)
+        panel.addView(doneBtn)
 
         return panel
     }
