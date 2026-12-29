@@ -52,7 +52,7 @@ class AshuKeyboardService : InputMethodService() {
 
     private val prefs by lazy { getSharedPreferences("ashu_kb_prefs", Context.MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
-    private var isShifted = false
+    private var isShifted = true // Hamesha ONLY CAPITAL ke liye true
     private var isSymbols = false
     private var isBattleRunning = false
     private var showBgAdjustPanel = false
@@ -191,7 +191,8 @@ class AshuKeyboardService : InputMethodService() {
             }
 
             val hater = prefs.getString("hater_name", "")?.trim().orEmpty()
-            val plainText = if (hater.isNotEmpty()) "$hater $rawLine" else rawLine
+            // Battle mode me bhi hamesha ONLY CAPITAL
+            val plainText = (if (hater.isNotEmpty()) "$hater $rawLine" else rawLine).uppercase()
             val line = applyFancyFont(plainText)
             val speed = prefs.getInt("typing_speed", 80).toLong()
             val autoSend = prefs.getBoolean("fb_auto_send", true)
@@ -282,7 +283,7 @@ class AshuKeyboardService : InputMethodService() {
             )
         }
 
-        // User Wallpaper Background (agar user ne set ki ho toh dikhegi)
+        // User Wallpaper Background
         val wallUriStr = prefs.getString("wallpaper_uri", null)
         val useWall = prefs.getBoolean("use_wallpaper", true)
         val bgDim = prefs.getInt("bg_dim", 20).coerceIn(0, 180)
@@ -652,7 +653,8 @@ class AshuKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, heightPx)
         }
         keys.forEachIndexed { colIdx, k ->
-            val outText = if (isShifted && !isSymbols) k.uppercase() else k
+            // Hamesha ONLY CAPITAL type karne ke liye
+            val outText = if (!isSymbols) k.uppercase() else k
             val btn = Button(this).apply {
                 text = k.uppercase()
                 isAllCaps = false
@@ -692,7 +694,7 @@ class AshuKeyboardService : InputMethodService() {
             setPadding(0, 0, 0, 8)
             setOnClickListener { v ->
                 playFeedback()
-                isShifted = !isShifted
+                isShifted = true // Capital lock rahega
                 triggerKeyWave(v as Button)
                 setInputView(buildKeyboardView())
             }
@@ -701,7 +703,8 @@ class AshuKeyboardService : InputMethodService() {
         row.addView(shiftBtn)
 
         keys.forEachIndexed { idx, k ->
-            val outText = if (isShifted && !isSymbols) k.uppercase() else k
+            // Hamesha ONLY CAPITAL type karne ke liye
+            val outText = if (!isSymbols) k.uppercase() else k
             val btn = Button(this).apply {
                 text = k.uppercase()
                 isAllCaps = false
