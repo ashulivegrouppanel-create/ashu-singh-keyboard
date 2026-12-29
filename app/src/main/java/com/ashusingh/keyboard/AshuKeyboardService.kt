@@ -9,7 +9,9 @@ import android.graphics.Color
 import android.graphics.PorterDuff
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
 import android.net.Uri
@@ -30,17 +32,22 @@ import android.widget.SeekBar
 import android.widget.TextView
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import kotlin.math.abs
 
 class AshuKeyboardService : InputMethodService() {
 
-    private data class LedTheme(
+    private data class KeyboardTheme(
         val name: String,
-        val colors: List<Int>,
-        val animated: Boolean = false,
-        val flashOnly: Boolean = false,
-        val off: Boolean = false,
-        val delayMs: Long = 220L,
-        val dualSplit: Boolean = false
+        val bgTop: Int,
+        val bgBottom: Int,
+        val keyTop: Int,
+        val keyBottom: Int,
+        val keyShadow: Int,
+        val keyText: Int,
+        val accentTop: Int,
+        val accentBottom: Int,
+        val waveColors: List<Int>,
+        val symbolBadge: String = ""
     )
 
     private val prefs by lazy { getSharedPreferences("ashu_kb_prefs", Context.MODE_PRIVATE) }
@@ -55,77 +62,103 @@ class AshuKeyboardService : InputMethodService() {
 
     private val keyButtons = mutableMapOf<String, Button>()
     private val orderedKeys = mutableListOf<Button>()
-    private var lastHighlightedKey: Button? = null
-
-    private var ledWaveStep = 0
-    private var colorIndex = 0
+    private val keyCoords = mutableMapOf<Button, Pair<Int, Int>>() // (row, col)
+    private var rippleOrigin: Pair<Int, Int>? = null
+    private var rippleRadius = 0
+    private var isRippleRunning = false
+    private var waveTick = 0
     private var fontStyle = 0
 
-    // Total 34 LED / Cooler Designs
-    private val ledThemes = listOf(
-        LedTheme("RGB Wave", listOf("#FF007F", "#00DFD8", "#7928CA", "#10B981", "#F97316", "#3B82F6", "#FACC15").map(Color::parseColor), animated = true, delayMs = 200L),
-        LedTheme("Neon Border", listOf("#FF007F", "#00DFD8", "#7928CA", "#10B981", "#F97316", "#3B82F6", "#FACC15").map(Color::parseColor)),
-        LedTheme("Tap Flash", listOf("#FF007F", "#00DFD8", "#7928CA", "#10B981").map(Color::parseColor), flashOnly = true),
-        LedTheme("Off", emptyList(), off = true),
-        LedTheme("Cyberpunk", listOf("#FF007F", "#00F0FF", "#FF2A85", "#00C8FF").map(Color::parseColor), animated = true, delayMs = 180L),
-        LedTheme("Fire Flame", listOf("#FF1E00", "#FF5500", "#FF8800", "#FFCC00").map(Color::parseColor), animated = true, delayMs = 160L),
-        LedTheme("Ice Glacier", listOf("#00F0FF", "#38BDF8", "#0284C7", "#E0F2FE").map(Color::parseColor), animated = true, delayMs = 240L),
-        LedTheme("Matrix Green", listOf("#00FF41", "#00C832", "#10B981", "#059669").map(Color::parseColor), animated = true, delayMs = 150L),
-        LedTheme("Sunset Glow", listOf("#FF512F", "#DD2476", "#F97316", "#EC4899").map(Color::parseColor)),
-        LedTheme("Ocean Breeze", listOf("#00C6FF", "#0072FF", "#06B6D4", "#0284C7").map(Color::parseColor), animated = true, delayMs = 250L),
-        LedTheme("Galaxy Purple", listOf("#8B5CF6", "#A855F7", "#6366F1", "#EC4899").map(Color::parseColor)),
-        LedTheme("Gold Luxury", listOf("#FFD700", "#F59E0B", "#FDE047", "#D97706").map(Color::parseColor)),
-        LedTheme("Toxic Acid", listOf("#A3E635", "#84CC16", "#22C55E", "#FACC15").map(Color::parseColor), animated = true, delayMs = 170L),
-        LedTheme("Lava Magma", listOf("#DC2626", "#EA580C", "#991B1B", "#F97316").map(Color::parseColor), animated = true, delayMs = 200L),
-        LedTheme("Aurora", listOf("#34D399", "#2DD4BF", "#38BDF8", "#818CF8").map(Color::parseColor), animated = true, delayMs = 260L),
-        LedTheme("Pastel Candy", listOf("#F9A8D4", "#C4B5FD", "#93C5FD", "#A7F3D0").map(Color::parseColor)),
-        LedTheme("Electric Blue", listOf("#2563EB", "#3B82F6", "#00DFD8", "#1D4ED8").map(Color::parseColor), animated = true, delayMs = 180L),
-        LedTheme("Blood Crimson", listOf("#EF4444", "#DC2626", "#991B1B", "#F87171").map(Color::parseColor)),
-        LedTheme("Emerald Pulse", listOf("#10B981", "#059669", "#34D399", "#047857").map(Color::parseColor), animated = true, delayMs = 220L),
-        LedTheme("Rose Gold", listOf("#FB7185", "#FDA4AF", "#F472B6", "#FBBF24").map(Color::parseColor)),
-        LedTheme("Vaporwave", listOf("#FF71CE", "#01CDFE", "#05FFA1", "#B967FF").map(Color::parseColor), animated = true, delayMs = 210L),
-        LedTheme("Police Strobe", listOf("#FF0000", "#0055FF").map(Color::parseColor), animated = true, delayMs = 120L),
-        LedTheme("Breathing RGB", listOf("#FF007F", "#7928CA", "#00DFD8", "#10B981", "#FACC15", "#F97316").map(Color::parseColor), animated = true, delayMs = 300L),
-        LedTheme("Disco Party", listOf("#FF00FF", "#00FFFF", "#FFFF00", "#00FF00", "#FF0000").map(Color::parseColor), animated = true, delayMs = 110L),
-        LedTheme("Midnight Slate", listOf("#64748B", "#94A3B8", "#475569", "#CBD5E1").map(Color::parseColor)),
-        LedTheme("Cherry Blossom", listOf("#F472B6", "#F9A8D4", "#EC4899", "#FBCFE8").map(Color::parseColor)),
-        LedTheme("Solar Flare", listOf("#FDE047", "#FACC15", "#FB923C", "#F97316").map(Color::parseColor), animated = true, delayMs = 190L),
-        LedTheme("Teal Neon", listOf("#14B8A6", "#2DD4BF", "#0D9488", "#06B6D4").map(Color::parseColor)),
-        LedTheme("Royal Indigo", listOf("#4F46E5", "#6366F1", "#4338CA", "#818CF8").map(Color::parseColor)),
-        LedTheme("Lime Spark", listOf("#84CC16", "#A3E635", "#65A30D", "#BEF264").map(Color::parseColor)),
-        LedTheme("Coral Reef", listOf("#FB7185", "#F97316", "#38BDF8", "#F43F5E").map(Color::parseColor)),
-        LedTheme("Silver Chrome", listOf("#E2E8F0", "#CBD5E1", "#94A3B8", "#F8FAFC").map(Color::parseColor)),
-        LedTheme("Amber Retro", listOf("#F59E0B", "#D97706", "#FBBF24", "#B45309").map(Color::parseColor)),
-        LedTheme("Dual Split", listOf("#FF007F", "#00DFD8").map(Color::parseColor), dualSplit = true)
+    private fun c(hex: String) = Color.parseColor(hex)
+
+    // Total 50 Stylish 3D Themes (Dil, Broken Heart, Blood Cut + 47 more)
+    private val themes50 = listOf(
+        KeyboardTheme("3D Love Heart ❤️", c("#4A001F"), c("#990033"), c("#FFF1F2"), c("#FECDD3"), c("#BE123C"), c("#881337"), c("#FF0055"), c("#9F1239"), listOf(c("#FF0055"), c("#FF4D8D"), c("#FF99C8"), c("#FF0040")), "❤️"),
+        KeyboardTheme("Broken Heart 💔", c("#1A0005"), c("#4C0519"), c("#2A0A12"), c("#18040A"), c("#000000"), c("#FDA4AF"), c("#E11D48"), c("#881337"), listOf(c("#E11D48"), c("#7F1D1D"), c("#FB7185"), c("#000000")), "💔"),
+        KeyboardTheme("Blood Cut 🩸", c("#2B0000"), c("#660000"), c("#3B0A0A"), c("#1F0303"), c("#0A0000"), c("#FECACA"), c("#DC2626"), c("#7F1D1D"), listOf(c("#FF0000"), c("#990000"), c("#DC2626"), c("#450A0A")), "🩸"),
+        KeyboardTheme("3D White Classic", c("#E2E8F0"), c("#CBD5E1"), c("#FFFFFF"), c("#E2E8F0"), c("#94A3B8"), c("#1E293B"), c("#F97316"), c("#C2410C"), listOf(c("#FF007F"), c("#00DFD8"), c("#F97316"), c("#3B82F6"))),
+        KeyboardTheme("Dark RGB Gamer", c("#09090B"), c("#18181B"), c("#27272A"), c("#18181B"), c("#000000"), c("#FFFFFF"), c("#7928CA"), c("#4C1D95"), listOf(c("#FF007F"), c("#00DFD8"), c("#7928CA"), c("#10B981"), c("#FACC15"))),
+        KeyboardTheme("Red Rose 🌹", c("#3F0D12"), c("#7A1624"), c("#FFE4E6"), c("#FDA4AF"), c("#9F1239"), c("#4C0519"), c("#E11D48"), c("#881337"), listOf(c("#FB7185"), c("#E11D48"), c("#BE123C")), "🌹"),
+        KeyboardTheme("Crimson Blade ⚔️", c("#1C0A0A"), c("#450A0A"), c("#292524"), c("#1C1917"), c("#000000"), c("#FCA5A5"), c("#EF4444"), c("#7F1D1D"), listOf(c("#EF4444"), c("#FFFFFF"), c("#991B1B")), "⚔️"),
+        KeyboardTheme("Dark Skull 💀", c("#0F172A"), c("#020617"), c("#1E293B"), c("#0F172A"), c("#000000"), c("#E2E8F0"), c("#64748B"), c("#334155"), listOf(c("#E2E8F0"), c("#475569"), c("#94A3B8")), "💀"),
+        KeyboardTheme("Cyberpunk 2077", c("#090014"), c("#240046"), c("#1B0033"), c("#0E001A"), c("#000000"), c("#00F0FF"), c("#FF007F"), c("#9D0208"), listOf(c("#FF007F"), c("#00F0FF"), c("#FFE600"))),
+        KeyboardTheme("Fire Dragon 🔥", c("#431407"), c("#7C2D12"), c("#291005"), c("#1A0802"), c("#000000"), c("#FED7AA"), c("#F97316"), c("#C2410C"), listOf(c("#FF1E00"), c("#FF6D00"), c("#FFD600")), "🔥"),
+        KeyboardTheme("Ice Glacier ❄️", c("#082F49"), c("#0284C7"), c("#E0F2FE"), c("#BAE6FD"), c("#0369A1"), c("#0C4A6E"), c("#0EA5E9"), c("#0369A1"), listOf(c("#00F0FF"), c("#38BDF8"), c("#E0F2FE")), "❄️"),
+        KeyboardTheme("Matrix Hacker", c("#021407"), c("#052E16"), c("#052E16"), c("#021A0C"), c("#000000"), c("#4ADE80"), c("#16A34A"), c("#14532D"), listOf(c("#00FF41"), c("#22C55E"), c("#008F11"))),
+        KeyboardTheme("Gold Royal 👑", c("#271A00"), c("#422006"), c("#FEF08A"), c("#EAB308"), c("#854D0E"), c("#422006"), c("#CA8A04"), c("#713F12"), listOf(c("#FFD700"), c("#FEF08A"), c("#B45309")), "👑"),
+        KeyboardTheme("Purple Galaxy", c("#1E1B4B"), c("#3B0764"), c("#2E1065"), c("#1E1B4B"), c("#0F0728"), c("#E9D5FF"), c("#9333EA"), c("#581C87"), listOf(c("#C084FC"), c("#818CF8"), c("#F472B6"))),
+        KeyboardTheme("Toxic Acid ☣️", c("#0A1A00"), c("#1A2E05"), c("#1F2E0A"), c("#111A05"), c("#000000"), c("#BEF264"), c("#84CC16"), c("#4D7C0F"), listOf(c("#A3E635"), c("#4ADE80"), c("#FACC15")), "☣️"),
+        KeyboardTheme("Sunset Glow", c("#7C2D12"), c("#9D174D"), c("#FFEDD5"), c("#FED7AA"), c("#9A3412"), c("#7C2D12"), c("#EC4899"), c("#9D174D"), listOf(c("#FB923C"), c("#F43F5E"), c("#FACC15"))),
+        KeyboardTheme("Ocean Deep", c("#042F2E"), c("#0C4A6E"), c("#155E75"), c("#0E4A5C"), c("#082F49"), c("#CFFAFE"), c("#06B6D4"), c("#0E7490"), listOf(c("#22D3EE"), c("#38BDF8"), c("#2DD4BF"))),
+        KeyboardTheme("Pink Barbie 💖", c("#831843"), c("#BE185D"), c("#FCE7F3"), c("#FBCFE8"), c("#9D174D"), c("#831843"), c("#EC4899"), c("#9D174D"), listOf(c("#F472B6"), c("#FFFFFF"), c("#EC4899")), "💖"),
+        KeyboardTheme("Black Diamond", c("#000000"), c("#171717"), c("#262626"), c("#171717"), c("#000000"), c("#FFFFFF"), c("#525252"), c("#262626"), listOf(c("#FFFFFF"), c("#A3A3A3"), c("#525252"))),
+        KeyboardTheme("Electric Blue", c("#0F172A"), c("#1D4ED8"), c("#1E3A8A"), c("#172554"), c("#020617"), c("#BFDBFE"), c("#3B82F6"), c("#1D4ED8"), listOf(c("#38BDF8"), c("#3B82F6"), c("#60A5FA"))),
+        KeyboardTheme("Lava Magma", c("#2A0800"), c("#7F1D1D"), c("#450A0A"), c("#240505"), c("#000000"), c("#FDBA74"), c("#EA580C"), c("#9A3412"), listOf(c("#FF4500"), c("#FF8C00"), c("#B91C1C"))),
+        KeyboardTheme("Aurora Sky", c("#064E3B"), c("#1E3A8A"), c("#0F3D3E"), c("#0B2A38"), c("#020617"), c("#A7F3D0"), c("#10B981"), c("#047857"), listOf(c("#34D399"), c("#38BDF8"), c("#A78BFA"))),
+        KeyboardTheme("Pastel Candy", c("#FBCFE8"), c("#DDD6FE"), c("#FFFFFF"), c("#F3E8FF"), c("#C4B5FD"), c("#581C87"), c("#A855F7"), c("#7E22CE"), listOf(c("#F9A8D4"), c("#C4B5FD"), c("#93C5FD"))),
+        KeyboardTheme("Emerald Luxe", c("#022C22"), c("#065F46"), c("#064E3B"), c("#022C22"), c("#000000"), c("#A7F3D0"), c("#10B981"), c("#047857"), listOf(c("#10B981"), c("#6EE7B7"), c("#059669"))),
+        KeyboardTheme("Rose Gold", c("#4C0519"), c("#881337"), c("#FFE4E6"), c("#FECDD3"), c("#9F1239"), c("#4C0519"), c("#FB7185"), c("#BE123C"), listOf(c("#FDA4AF"), c("#FBBF24"), c("#FB7185"))),
+        KeyboardTheme("Vaporwave 80s", c("#2E1065"), c("#701A75"), c("#4A044E"), c("#2E1065"), c("#140024"), c("#F5D0FE"), c("#06B6D4"), c("#0E7490"), listOf(c("#FF71CE"), c("#01CDFE"), c("#05FFA1"))),
+        KeyboardTheme("Police Siren", c("#09090B"), c("#172554"), c("#1E293B"), c("#0F172A"), c("#000000"), c("#FFFFFF"), c("#EF4444"), c("#991B1B"), listOf(c("#FF0000"), c("#0055FF"), c("#FFFFFF"))),
+        KeyboardTheme("Thunder Storm ⚡", c("#0F172A"), c("#334155"), c("#1E293B"), c("#0F172A"), c("#020617"), c("#FEF08A"), c("#EAB308"), c("#A16207"), listOf(c("#FACC15"), c("#FFFFFF"), c("#38BDF8")), "⚡"),
+        KeyboardTheme("Cherry Blossom 🌸", c("#FCE7F3"), c("#F9A8D4"), c("#FFF1F2"), c("#FCE7F3"), c("#F472B6"), c("#831843"), c("#EC4899"), c("#BE185D"), listOf(c("#F472B6"), c("#FBCFE8"), c("#FFFFFF")), "🌸"),
+        KeyboardTheme("Solar Flare ☀️", c("#451A03"), c("#B45309"), c("#FEF3C7"), c("#FDE68A"), c("#92400E"), c("#451A03"), c("#F59E0B"), c("#B45309"), listOf(c("#FDE047"), c("#FB923C"), c("#EF4444")), "☀️"),
+        KeyboardTheme("Teal Neon", c("#042F2E"), c("#115E59"), c("#134E4A"), c("#042F2E"), c("#000000"), c("#99F6E4"), c("#14B8A6"), c("#0F766E"), listOf(c("#2DD4BF"), c("#06B6D4"), c("#5EEAD4"))),
+        KeyboardTheme("Royal Indigo", c("#1E1B4B"), c("#312E81"), c("#3730A3"), c("#1E1B4B"), c("#0F0D2E"), c("#E0E7FF"), c("#6366F1"), c("#4338CA"), listOf(c("#818CF8"), c("#C7D2FE"), c("#4F46E5"))),
+        KeyboardTheme("Lime Spark", c("#1A2E05"), c("#365314"), c("#3F6212"), c("#1A2E05"), c("#0A1402"), c("#ECFCCB"), c("#84CC16"), c("#4D7C0F"), listOf(c("#A3E635"), c("#D9F99D"), c("#22C55E"))),
+        KeyboardTheme("Coral Reef", c("#4C0519"), c("#9A3412"), c("#FFEDD5"), c("#FECDD3"), c("#9F1239"), c("#4C0519"), c("#FB7185"), c("#E11D48"), listOf(c("#FB7185"), c("#FB923C"), c("#38BDF8"))),
+        KeyboardTheme("Silver Chrome", c("#334155"), c("#64748B"), c("#F1F5F9"), c("#CBD5E1"), c("#475569"), c("#0F172A"), c("#475569"), c("#1E293B"), listOf(c("#FFFFFF"), c("#CBD5E1"), c("#64748B"))),
+        KeyboardTheme("Amber Retro", c("#271A00"), c("#78350F"), c("#451A03"), c("#271A00"), c("#000000"), c("#FDE68A"), c("#D97706"), c("#92400E"), listOf(c("#F59E0B"), c("#FBBF24"), c("#B45309"))),
+        KeyboardTheme("Mint Fresh", c("#D1FAE5"), c("#A7F3D0"), c("#FFFFFF"), c("#ECFDF5"), c("#34D399"), c("#064E3B"), c("#10B981"), c("#047857"), listOf(c("#34D399"), c("#6EE7B7"), c("#2DD4BF"))),
+        KeyboardTheme("Blue Velvet", c("#172554"), c("#1E3A8A"), c("#1E40AF"), c("#172554"), c("#0B1120"), c("#DBEAFE"), c("#2563EB"), c("#1D4ED8"), listOf(c("#60A5FA"), c("#93C5FD"), c("#3B82F6"))),
+        KeyboardTheme("Dark Coffee", c("#291B12"), c("#452C1E"), c("#5C3D2E"), c("#3E2723"), c("#1A100B"), c("#EFEBE9"), c("#8D6E63"), c("#4E342E"), listOf(c("#D7CCC8"), c("#A1887F"), c("#6D4C41"))),
+        KeyboardTheme("Army Camo", c("#1B2618"), c("#2D3A26"), c("#3B4A32"), c("#242E1F"), c("#0F140D"), c("#D9F99D"), c("#65A30D"), c("#3F6212"), listOf(c("#84CC16"), c("#4D7C0F"), c("#A3E635"))),
+        KeyboardTheme("Sky Blue 3D", c("#BAE6FD"), c("#7DD3FC"), c("#FFFFFF"), c("#E0F2FE"), c("#0284C7"), c("#0C4A6E"), c("#0284C7"), c("#0369A1"), listOf(c("#38BDF8"), c("#0EA5E9"), c("#FFFFFF"))),
+        KeyboardTheme("Ruby Glow 💎", c("#4C0519"), c("#9F1239"), c("#BE123C"), c("#881337"), c("#2B020E"), c("#FFE4E6"), c("#FB7185"), c("#E11D48"), listOf(c("#FF0040"), c("#FB7185"), c("#FFFFFF")), "💎"),
+        KeyboardTheme("Sapphire Gem", c("#172554"), c("#1E40AF"), c("#1D4ED8"), c("#1E3A8A"), c("#0B1120"), c("#EFF6FF"), c("#38BDF8"), c("#0284C7"), listOf(c("#60A5FA"), c("#00F0FF"), c("#2563EB"))),
+        KeyboardTheme("Violet Pulse", c("#2E1065"), c("#5B21B6"), c("#4C1D95"), c("#2E1065"), c("#14042E"), c("#EDE9FE"), c("#A855F7"), c("#7E22CE"), listOf(c("#C084FC"), c("#A855F7"), c("#F472B6"))),
+        KeyboardTheme("Peach Soft", c("#FFEDD5"), c("#FED7AA"), c("#FFFFFF"), c("#FFF7ED"), c("#FDBA74"), c("#7C2D12"), c("#F97316"), c("#C2410C"), listOf(c("#FB923C"), c("#FDBA74"), c("#FB7185"))),
+        KeyboardTheme("Night Owl", c("#0F172A"), c("#1E293B"), c("#334155"), c("#1E293B"), c("#020617"), c("#E2E8F0"), c("#0EA5E9"), c("#0369A1"), listOf(c("#38BDF8"), c("#818CF8"), c("#34D399"))),
+        KeyboardTheme("Neon Lime", c("#09090B"), c("#1A2E05"), c("#18181B"), c("#09090B"), c("#000000"), c("#A3E635"), c("#84CC16"), c("#4D7C0F"), listOf(c("#A3E635"), c("#00FF41"), c("#FACC15"))),
+        KeyboardTheme("Blood Moon 🌑", c("#1A0000"), c("#450A0A"), c("#2A0505"), c("#140202"), c("#000000"), c("#FCA5A5"), c("#B91C1C"), c("#7F1D1D"), listOf(c("#FF0000"), c("#DC2626"), c("#F97316")), "🌑"),
+        KeyboardTheme("Ghost White", c("#F8FAFC"), c("#E2E8F0"), c("#FFFFFF"), c("#F1F5F9"), c("#CBD5E1"), c("#0F172A"), c("#64748B"), c("#334155"), listOf(c("#94A3B8"), c("#38BDF8"), c("#CBD5E1"))),
+        KeyboardTheme("Ashu VIP Special", c("#0B001A"), c("#3B0764"), c("#1E1B4B"), c("#0F172A"), c("#000000"), c("#FFFFFF"), c("#FF007F"), c("#00DFD8"), listOf(c("#FF007F"), c("#00DFD8"), c("#FACC15"), c("#10B981"), c("#A855F7")), "👑")
     )
 
-    private val rainbowPairs = listOf(
-        intArrayOf(Color.parseColor("#E6FF007F"), Color.parseColor("#E67928CA")),
-        intArrayOf(Color.parseColor("#E600DFD8"), Color.parseColor("#E6007CF0")),
-        intArrayOf(Color.parseColor("#E6FF4D4D"), Color.parseColor("#E6F9CB28")),
-        intArrayOf(Color.parseColor("#E610B981"), Color.parseColor("#E606B6D4")),
-        intArrayOf(Color.parseColor("#E6F97316"), Color.parseColor("#E6EC4899")),
-        intArrayOf(Color.parseColor("#E68B5CF6"), Color.parseColor("#E63B82F6"))
-    )
-
-    private val ledWaveRunnable = object : Runnable {
+    // Full-Keyboard 3D Ripple Wave (Kahii bhi button dabane par pure keyboard mein 3D color daudega)
+    private val rippleRunnable = object : Runnable {
         override fun run() {
-            val theme = currentLedTheme()
-            if (theme.animated && theme.colors.isNotEmpty() && orderedKeys.isNotEmpty()) {
-                val bgColor = getKeyBgColor()
-                val strokeWidth = getLedStrokeWidth()
-                orderedKeys.forEachIndexed { idx, btn ->
-                    if (btn != lastHighlightedKey) {
-                        val c = if (theme.name == "Breathing RGB" || theme.name == "Police Strobe") {
-                            theme.colors[ledWaveStep % theme.colors.size]
-                        } else {
-                            theme.colors[(idx + ledWaveStep) % theme.colors.size]
-                        }
-                        btn.background = makeKeyDrawable(bgColor, c, strokeWidth)
+            val origin = rippleOrigin ?: return
+            val theme = currentTheme()
+            val alpha = prefs.getInt("key_bg_alpha", 230).coerceIn(0, 255)
+            var activeCount = 0
+
+            for (btn in orderedKeys) {
+                val rc = keyCoords[btn] ?: continue
+                val dist = abs(rc.first - origin.first) + abs(rc.second - origin.second)
+                val isEnter = btn == keyButtons["enter"]
+
+                if (dist == rippleRadius || dist == rippleRadius - 1) {
+                    val color = theme.waveColors[(rippleRadius + waveTick + dist) % theme.waveColors.size]
+                    btn.background = make3dWaveKeyDrawable(color, theme.keyShadow)
+                    btn.setTextColor(Color.WHITE)
+                    activeCount++
+                } else {
+                    btn.background = if (isEnter) {
+                        make3dAccentKeyDrawable(theme.accentTop, theme.accentBottom)
+                    } else {
+                        make3dKeyDrawable(theme, alpha)
                     }
+                    btn.setTextColor(if (isEnter) Color.WHITE else theme.keyText)
                 }
-                ledWaveStep = (ledWaveStep + 1) % theme.colors.size
-                handler.postDelayed(this, theme.delayMs)
+            }
+
+            if (activeCount > 0 || rippleRadius < 14) {
+                rippleRadius++
+                handler.postDelayed(this, 48L)
+            } else {
+                isRippleRunning = false
+                rippleOrigin = null
             }
         }
     }
@@ -165,7 +198,7 @@ class AshuKeyboardService : InputMethodService() {
 
             if (speed == 0L) {
                 ic.commitText(line, 1)
-                highlightKey("enter")
+                triggerKeyWave(keyButtons["enter"])
                 if (autoSend) triggerAutoSend(ic)
                 currentLineIndex++
                 currentCharIndex = 0
@@ -174,11 +207,11 @@ class AshuKeyboardService : InputMethodService() {
                 if (currentCharIndex < line.length) {
                     val ch = line[currentCharIndex]
                     ic.commitText(ch.toString(), 1)
-                    highlightKey(if (ch == ' ') "space" else ch.lowercaseChar().toString())
+                    triggerKeyWave(keyButtons[if (ch == ' ') "space" else ch.lowercaseChar().toString()])
                     currentCharIndex++
                     handler.postDelayed(this, speed)
                 } else {
-                    highlightKey("enter")
+                    triggerKeyWave(keyButtons["enter"])
                     if (autoSend) triggerAutoSend(ic)
                     currentCharIndex = 0
                     currentLineIndex++
@@ -188,108 +221,31 @@ class AshuKeyboardService : InputMethodService() {
         }
     }
 
-    private fun currentLedIndex(): Int = prefs.getInt("led_mode", 0).coerceIn(0, ledThemes.lastIndex)
-    private fun currentLedTheme(): LedTheme = ledThemes[currentLedIndex()]
+    private fun is3dKeyMode(): Boolean = prefs.getBoolean("key_3d_mode", true)
+    private fun currentThemeIndex(): Int = prefs.getInt("theme_50_idx", 0).coerceIn(0, themes50.lastIndex)
+    private fun currentTheme(): KeyboardTheme = themes50[currentThemeIndex()]
 
-    private fun getKeyBgColor(): Int {
-        val alpha = prefs.getInt("key_bg_alpha", 150).coerceIn(0, 240)
-        return Color.argb(alpha, 236, 239, 241)
-    }
-
-    private fun getKeyTextColor(): Int {
-        val alpha = prefs.getInt("key_bg_alpha", 150)
-        return if (alpha < 90) Color.WHITE else Color.parseColor("#111827")
-    }
-
-    private fun getLedBorderForIndex(idx: Int): Int {
-        val theme = currentLedTheme()
-        if (theme.off || theme.flashOnly || theme.colors.isEmpty()) return Color.TRANSPARENT
-        if (theme.dualSplit) {
-            return if (idx < orderedKeys.size / 2) theme.colors[0] else theme.colors[1]
-        }
-        return theme.colors[idx % theme.colors.size]
-    }
-
-    private fun getLedStrokeWidth(): Int {
-        val theme = currentLedTheme()
-        return if (theme.off || theme.flashOnly) 0
-        else (2 * resources.displayMetrics.density).toInt().coerceAtLeast(3)
-    }
-
-    private fun startLedWaveIfNeeded() {
-        handler.removeCallbacks(ledWaveRunnable)
-        if (currentLedTheme().animated) {
-            handler.post(ledWaveRunnable)
+    private fun triggerKeyWave(btn: Button?) {
+        val origin = if (btn != null) keyCoords[btn] else Pair(2, 4)
+        rippleOrigin = origin ?: Pair(2, 4)
+        rippleRadius = 0
+        waveTick++
+        if (!isRippleRunning) {
+            isRippleRunning = true
+            handler.post(rippleRunnable)
+        } else {
+            handler.removeCallbacks(rippleRunnable)
+            handler.post(rippleRunnable)
         }
     }
 
     private fun applyBgDim(drawable: BitmapDrawable, dimAlpha: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            drawable.colorFilter = BlendModeColorFilter(
-                Color.argb(dimAlpha, 0, 0, 0),
-                BlendMode.SRC_ATOP
-            )
+            drawable.colorFilter = BlendModeColorFilter(Color.argb(dimAlpha, 0, 0, 0), BlendMode.SRC_ATOP)
         } else {
             @Suppress("DEPRECATION")
-            drawable.setColorFilter(
-                Color.argb(dimAlpha, 0, 0, 0),
-                PorterDuff.Mode.SRC_ATOP
-            )
+            drawable.setColorFilter(Color.argb(dimAlpha, 0, 0, 0), PorterDuff.Mode.SRC_ATOP)
         }
-    }
-
-    private fun makeRainbowDrawable(): GradientDrawable {
-        val theme = currentLedTheme()
-        val pair = if (theme.colors.size >= 2) {
-            val c1 = theme.colors[colorIndex % theme.colors.size]
-            val c2 = theme.colors[(colorIndex + 1) % theme.colors.size]
-            colorIndex++
-            intArrayOf(
-                Color.argb(230, Color.red(c1), Color.green(c1), Color.blue(c1)),
-                Color.argb(230, Color.red(c2), Color.green(c2), Color.blue(c2))
-            )
-        } else {
-            val p = rainbowPairs[colorIndex % rainbowPairs.size]
-            colorIndex++
-            p
-        }
-        return GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, pair).apply {
-            cornerRadius = 18f
-            setStroke(3, Color.WHITE)
-        }
-    }
-
-    private fun highlightKey(keyId: String) {
-        val btn = keyButtons[keyId] ?: return
-        flashButton(btn)
-    }
-
-    private fun flashButton(btn: Button) {
-        if (currentLedTheme().off) return
-        if (lastHighlightedKey != null && lastHighlightedKey != btn) {
-            clearKeyHighlight()
-        }
-        btn.background = makeRainbowDrawable()
-        btn.setTextColor(Color.WHITE)
-        lastHighlightedKey = btn
-        handler.postDelayed({
-            if (lastHighlightedKey == btn) {
-                clearKeyHighlight()
-            }
-        }, 120L)
-    }
-
-    private fun clearKeyHighlight() {
-        lastHighlightedKey?.let { btn ->
-            val idx = orderedKeys.indexOf(btn).coerceAtLeast(0)
-            btn.background = makeKeyDrawable(
-                getKeyBgColor(),
-                getLedBorderForIndex(idx),
-                getLedStrokeWidth()
-            )
-            btn.setTextColor(getKeyTextColor())
-        }
-        lastHighlightedKey = null
     }
 
     override fun onCreateInputView(): View = buildKeyboardView()
@@ -300,29 +256,37 @@ class AshuKeyboardService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        handler.removeCallbacks(ledWaveRunnable)
+        handler.removeCallbacks(rippleRunnable)
+        isRippleRunning = false
         super.onFinishInputView(finishingInput)
     }
 
     private fun buildKeyboardView(): View {
-        handler.removeCallbacks(ledWaveRunnable)
+        handler.removeCallbacks(rippleRunnable)
+        isRippleRunning = false
         keyButtons.clear()
         orderedKeys.clear()
-        lastHighlightedKey = null
+        keyCoords.clear()
 
+        val theme = currentTheme()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(4, 6, 4, 14)
+            setPadding(6, 8, 6, 16)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
-            setBackgroundColor(Color.parseColor("#0B0F19"))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(theme.bgTop, theme.bgBottom)
+            )
         }
 
+        // User Wallpaper Background (agar user ne set ki ho toh dikhegi)
         val wallUriStr = prefs.getString("wallpaper_uri", null)
+        val useWall = prefs.getBoolean("use_wallpaper", true)
         val bgDim = prefs.getInt("bg_dim", 20).coerceIn(0, 180)
-        if (!wallUriStr.isNullOrEmpty()) {
+        if (useWall && !wallUriStr.isNullOrEmpty()) {
             try {
                 val uri = Uri.parse(wallUriStr)
                 contentResolver.openInputStream(uri)?.use { stream ->
@@ -337,11 +301,11 @@ class AshuKeyboardService : InputMethodService() {
             }
         }
 
-        val topBarAlpha = prefs.getInt("key_bg_alpha", 150).coerceIn(40, 230)
+        // Top Bar
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.argb(topBarAlpha, 220, 226, 236))
+            setBackgroundColor(Color.argb(140, 0, 0, 0))
             setPadding(8, 6, 8, 6)
         }
 
@@ -365,12 +329,12 @@ class AshuKeyboardService : InputMethodService() {
                 text = label
                 textSize = 12f
                 gravity = Gravity.CENTER
-                setTextColor(if (fontStyle == idx) Color.WHITE else Color.parseColor("#E2E8F0"))
+                setTextColor(Color.WHITE)
                 val size = (32 * resources.displayMetrics.density).toInt()
                 layoutParams = LinearLayout.LayoutParams(size, size).apply { rightMargin = 8 }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(if (fontStyle == idx) Color.parseColor("#2563EB") else Color.parseColor("#CC1E293B"))
+                    setColor(if (fontStyle == idx) theme.accentTop else Color.parseColor("#991E293B"))
                 }
                 setOnClickListener {
                     playFeedback()
@@ -386,7 +350,7 @@ class AshuKeyboardService : InputMethodService() {
         val battleBtn = Button(this).apply {
             text = if (isBattleRunning) "■" else "▷"
             textSize = 14f
-            setTextColor(if (isBattleRunning) Color.WHITE else Color.parseColor("#1E293B"))
+            setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(if (isBattleRunning) Color.parseColor("#EF4444") else Color.TRANSPARENT)
@@ -407,7 +371,7 @@ class AshuKeyboardService : InputMethodService() {
             textSize = 13f
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(if (showBgAdjustPanel) Color.parseColor("#992563EB") else Color.TRANSPARENT)
+                setColor(if (showBgAdjustPanel) theme.accentTop else Color.TRANSPARENT)
             }
             val size = (32 * resources.displayMetrics.density).toInt()
             layoutParams = LinearLayout.LayoutParams(size, size).apply { leftMargin = 2 }
@@ -443,38 +407,32 @@ class AshuKeyboardService : InputMethodService() {
         root.addView(topBar)
 
         if (showBgAdjustPanel) {
-            root.addView(buildBgAdjustPanel(root))
+            root.addView(buildThemeAndBgPanel(root))
         }
 
-        val keyGap = prefs.getInt("key_gap", 4).coerceAtLeast(3)
-        val kbHeight = prefs.getInt("kb_height", 50)
-        val rowHeight = ((kbHeight * 0.92f) * resources.displayMetrics.density).toInt().coerceAtLeast(95)
+        val keyGap = prefs.getInt("key_gap", 5).coerceAtLeast(4)
+        val kbHeight = prefs.getInt("kb_height", 52)
+        val rowHeight = ((kbHeight * 0.92f) * resources.displayMetrics.density).toInt().coerceAtLeast(98)
         val showNumbers = prefs.getBoolean("number_row", true)
 
-        val keyBgColor = getKeyBgColor()
-        val keyTextColor = getKeyTextColor()
-        val blueShiftColor = Color.parseColor("#E62563EB")
-
+        var r = 0
         if (showNumbers) {
-            addKeyRow(root, listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"), rowHeight - 10, keyGap, keyBgColor, keyTextColor)
+            addKeyRow(root, listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"), r++, rowHeight - 8, keyGap, theme)
         }
-
         if (!isSymbols) {
-            addKeyRow(root, listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"), rowHeight, keyGap, keyBgColor, keyTextColor)
-            addKeyRow(root, listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"), rowHeight, keyGap, keyBgColor, keyTextColor)
-            addBottomAlphaRow(root, listOf("z", "x", "c", "v", "b", "n", "m"), rowHeight, keyGap, keyBgColor, keyTextColor, blueShiftColor)
+            addKeyRow(root, listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"), r++, rowHeight, keyGap, theme)
+            addKeyRow(root, listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"), r++, rowHeight, keyGap, theme)
+            addBottomAlphaRow(root, listOf("z", "x", "c", "v", "b", "n", "m"), r++, rowHeight, keyGap, theme)
         } else {
-            addKeyRow(root, listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/"), rowHeight, keyGap, keyBgColor, keyTextColor)
-            addKeyRow(root, listOf("*", "\"", "'", ":", ";", "!", "?", "~", "`", "|"), rowHeight, keyGap, keyBgColor, keyTextColor)
-            addBottomAlphaRow(root, listOf("%", "^", "=", "{", "}", "[", "]"), rowHeight, keyGap, keyBgColor, keyTextColor, blueShiftColor)
+            addKeyRow(root, listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/"), r++, rowHeight, keyGap, theme)
+            addKeyRow(root, listOf("*", "\"", "'", ":", ";", "!", "?", "~", "`", "|"), r++, rowHeight, keyGap, theme)
+            addBottomAlphaRow(root, listOf("%", "^", "=", "{", "}", "[", "]"), r++, rowHeight, keyGap, theme)
         }
-
-        addSpaceRow(root, rowHeight, keyGap, keyBgColor, keyTextColor)
-        startLedWaveIfNeeded()
+        addSpaceRow(root, r, rowHeight, keyGap, theme)
         return root
     }
 
-    private fun buildBgAdjustPanel(rootView: View): LinearLayout {
+    private fun buildThemeAndBgPanel(rootView: View): LinearLayout {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#E60F172A"))
@@ -493,21 +451,18 @@ class AshuKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(180, LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         val keySeek = SeekBar(this).apply {
-            max = 240
-            progress = prefs.getInt("key_bg_alpha", 150).coerceIn(0, 240)
+            max = 255
+            progress = prefs.getInt("key_bg_alpha", 230).coerceIn(0, 255)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                     if (fromUser) {
                         prefs.edit().putInt("key_bg_alpha", p).apply()
-                        val newText = if (p < 90) Color.WHITE else Color.parseColor("#111827")
-                        orderedKeys.forEachIndexed { idx, btn ->
-                            btn.background = makeKeyDrawable(
-                                Color.argb(p, 236, 239, 241),
-                                getLedBorderForIndex(idx),
-                                getLedStrokeWidth()
-                            )
-                            btn.setTextColor(newText)
+                        val theme = currentTheme()
+                        orderedKeys.forEach { btn ->
+                            if (btn != keyButtons["enter"]) {
+                                btn.background = make3dKeyDrawable(theme, p)
+                            }
                         }
                     }
                 }
@@ -539,9 +494,7 @@ class AshuKeyboardService : InputMethodService() {
                     if (fromUser) {
                         prefs.edit().putInt("bg_dim", p).apply()
                         val bg = rootView.background
-                        if (bg is BitmapDrawable) {
-                            applyBgDim(bg, p)
-                        }
+                        if (bg is BitmapDrawable) applyBgDim(bg, p)
                     }
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
@@ -552,30 +505,66 @@ class AshuKeyboardService : InputMethodService() {
         dimRow.addView(dimSeek)
         panel.addView(dimRow)
 
-        // Prev / Active Design Name / Next + Done
+        // 3D Toggle + Wallpaper Toggle + Prev/Next + Done
         val navRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 8, 0, 6)
         }
-        val idx = currentLedIndex()
+        val mode3dBtn = Button(this).apply {
+            text = if (is3dKeyMode()) "3D:ON" else "3D:OFF"
+            textSize = 10f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(if (is3dKeyMode()) c("#F97316") else c("#475569"))
+                cornerRadius = 14f
+            }
+            layoutParams = LinearLayout.LayoutParams(110, 66).apply { rightMargin = 5 }
+            setPadding(0, 0, 0, 0)
+            setOnClickListener {
+                playFeedback()
+                prefs.edit().putBoolean("key_3d_mode", !is3dKeyMode()).apply()
+                setInputView(buildKeyboardView())
+            }
+        }
+        val useWall = prefs.getBoolean("use_wallpaper", true)
+        val wallBtn = Button(this).apply {
+            text = if (useWall) "Pic:ON" else "Pic:OFF"
+            textSize = 10f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply {
+                setColor(if (useWall) c("#2563EB") else c("#475569"))
+                cornerRadius = 14f
+            }
+            layoutParams = LinearLayout.LayoutParams(110, 66).apply { rightMargin = 5 }
+            setPadding(0, 0, 0, 0)
+            setOnClickListener {
+                playFeedback()
+                prefs.edit().putBoolean("use_wallpaper", !useWall).apply()
+                setInputView(buildKeyboardView())
+            }
+        }
+
+        val idx = currentThemeIndex()
         val prevBtn = Button(this).apply {
             text = "◀"
             textSize = 11f
             setTextColor(Color.WHITE)
-            background = makeKeyDrawable(Color.parseColor("#334155"))
-            layoutParams = LinearLayout.LayoutParams(90, 68)
+            background = GradientDrawable().apply { setColor(c("#334155")); cornerRadius = 14f }
+            layoutParams = LinearLayout.LayoutParams(68, 66)
             setPadding(0, 0, 0, 0)
             setOnClickListener {
                 playFeedback()
-                val next = if (idx - 1 < 0) ledThemes.lastIndex else idx - 1
-                prefs.edit().putInt("led_mode", next).apply()
+                val next = if (idx - 1 < 0) themes50.lastIndex else idx - 1
+                prefs.edit().putInt("theme_50_idx", next).apply()
                 setInputView(buildKeyboardView())
             }
         }
         val nameText = TextView(this).apply {
-            text = "${idx + 1}/34 • ${ledThemes[idx].name}"
-            textSize = 11f
+            text = "${idx + 1}/50 ${themes50[idx].name}"
+            textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
@@ -585,23 +574,23 @@ class AshuKeyboardService : InputMethodService() {
             text = "▶"
             textSize = 11f
             setTextColor(Color.WHITE)
-            background = makeKeyDrawable(Color.parseColor("#334155"))
-            layoutParams = LinearLayout.LayoutParams(90, 68).apply { rightMargin = 8 }
+            background = GradientDrawable().apply { setColor(c("#334155")); cornerRadius = 14f }
+            layoutParams = LinearLayout.LayoutParams(68, 66).apply { rightMargin = 5 }
             setPadding(0, 0, 0, 0)
             setOnClickListener {
                 playFeedback()
-                val next = (idx + 1) % ledThemes.size
-                prefs.edit().putInt("led_mode", next).apply()
+                val next = (idx + 1) % themes50.size
+                prefs.edit().putInt("theme_50_idx", next).apply()
                 setInputView(buildKeyboardView())
             }
         }
         val doneBtn = Button(this).apply {
             text = "Done"
-            textSize = 11f
+            textSize = 10f
             isAllCaps = false
             setTextColor(Color.WHITE)
-            background = makeKeyDrawable(Color.parseColor("#10B981"))
-            layoutParams = LinearLayout.LayoutParams(120, 68)
+            background = GradientDrawable().apply { setColor(c("#10B981")); cornerRadius = 14f }
+            layoutParams = LinearLayout.LayoutParams(95, 66)
             setPadding(0, 0, 0, 0)
             setOnClickListener {
                 playFeedback()
@@ -609,30 +598,28 @@ class AshuKeyboardService : InputMethodService() {
                 setInputView(buildKeyboardView())
             }
         }
+
+        navRow.addView(mode3dBtn)
+        navRow.addView(wallBtn)
         navRow.addView(prevBtn)
         navRow.addView(nameText)
         navRow.addView(nextBtn)
         navRow.addView(doneBtn)
         panel.addView(navRow)
 
-        // Scrollable 34 LED Chips
-        val chipScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-        }
-        val chipRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-        ledThemes.forEachIndexed { tIdx, theme ->
+        // Scrollable 50 Theme Chips
+        val chipScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        themes50.forEachIndexed { tIdx, t ->
             val chip = TextView(this).apply {
-                text = theme.name
+                text = t.name
                 textSize = 10f
                 setTextColor(Color.WHITE)
                 setPadding(18, 10, 18, 10)
-                val border = theme.colors.firstOrNull() ?: Color.GRAY
                 background = GradientDrawable().apply {
-                    setColor(if (tIdx == idx) Color.parseColor("#2563EB") else Color.parseColor("#1E293B"))
+                    setColor(if (tIdx == idx) t.accentTop else c("#1E293B"))
                     cornerRadius = 24f
-                    setStroke(2, border)
+                    setStroke(2, t.waveColors.firstOrNull() ?: Color.GRAY)
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -640,7 +627,7 @@ class AshuKeyboardService : InputMethodService() {
                 ).apply { rightMargin = 8 }
                 setOnClickListener {
                     playFeedback()
-                    prefs.edit().putInt("led_mode", tIdx).apply()
+                    prefs.edit().putInt("theme_50_idx", tIdx).apply()
                     setInputView(buildKeyboardView())
                 }
             }
@@ -648,210 +635,215 @@ class AshuKeyboardService : InputMethodService() {
         }
         chipScroll.addView(chipRow)
         panel.addView(chipScroll)
-
         return panel
     }
 
-    private fun registerKey(btn: Button, id: String? = null) {
-        val idx = orderedKeys.size
+    private fun registerKey(btn: Button, rowIdx: Int, colIdx: Int, id: String? = null) {
         orderedKeys.add(btn)
-        btn.background = makeKeyDrawable(
-            getKeyBgColor(),
-            getLedBorderForIndex(idx),
-            getLedStrokeWidth()
-        )
+        keyCoords[btn] = Pair(rowIdx, colIdx)
+        val alpha = prefs.getInt("key_bg_alpha", 230).coerceIn(0, 255)
+        btn.background = make3dKeyDrawable(currentTheme(), alpha)
         if (id != null) keyButtons[id] = btn
     }
 
-    private fun addKeyRow(parent: LinearLayout, keys: List<String>, heightPx: Int, gap: Int, keyBgColor: Int, keyTextColor: Int) {
+    private fun addKeyRow(parent: LinearLayout, keys: List<String>, rowIdx: Int, heightPx: Int, gap: Int, theme: KeyboardTheme) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, heightPx)
         }
-        for (k in keys) {
+        keys.forEachIndexed { colIdx, k ->
             val outText = if (isShifted && !isSymbols) k.uppercase() else k
             val btn = Button(this).apply {
                 text = k.uppercase()
                 isAllCaps = false
                 textSize = 17f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(keyTextColor)
+                setTextColor(theme.keyText)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
                     setMargins(gap, gap, gap, gap)
                 }
-                setPadding(0, 0, 0, 0)
+                setPadding(0, 0, 0, 8)
                 setOnClickListener { v ->
                     playFeedback()
-                    flashButton(v as Button)
+                    triggerKeyWave(v as Button)
                     currentInputConnection?.commitText(applyFancyFont(outText), 1)
                 }
             }
-            registerKey(btn, k.lowercase())
+            registerKey(btn, rowIdx, colIdx, k.lowercase())
             row.addView(btn)
         }
         parent.addView(row)
     }
 
-    private fun addBottomAlphaRow(parent: LinearLayout, keys: List<String>, heightPx: Int, gap: Int, keyBgColor: Int, keyTextColor: Int, blueShiftColor: Int) {
+    private fun addBottomAlphaRow(parent: LinearLayout, keys: List<String>, rowIdx: Int, heightPx: Int, gap: Int, theme: KeyboardTheme) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, heightPx)
         }
 
         val shiftBtn = Button(this).apply {
-            text = "⬆"
+            text = if (theme.symbolBadge.isNotEmpty() && isShifted) theme.symbolBadge else "⬆"
             textSize = 17f
             setTextColor(Color.WHITE)
-            background = makeKeyDrawable(if (isShifted) blueShiftColor else Color.parseColor("#E63B82F6"))
+            background = make3dAccentKeyDrawable(theme.accentTop, theme.accentBottom)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.4f).apply {
                 setMargins(gap, gap, gap, gap)
             }
-            setPadding(0, 0, 0, 0)
-            setOnClickListener {
+            setPadding(0, 0, 0, 8)
+            setOnClickListener { v ->
                 playFeedback()
                 isShifted = !isShifted
+                triggerKeyWave(v as Button)
                 setInputView(buildKeyboardView())
             }
         }
+        keyCoords[shiftBtn] = Pair(rowIdx, 0)
         row.addView(shiftBtn)
 
-        for (k in keys) {
+        keys.forEachIndexed { idx, k ->
             val outText = if (isShifted && !isSymbols) k.uppercase() else k
             val btn = Button(this).apply {
                 text = k.uppercase()
                 isAllCaps = false
                 textSize = 17f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(keyTextColor)
+                setTextColor(theme.keyText)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
                     setMargins(gap, gap, gap, gap)
                 }
-                setPadding(0, 0, 0, 0)
+                setPadding(0, 0, 0, 8)
                 setOnClickListener { v ->
                     playFeedback()
-                    flashButton(v as Button)
+                    triggerKeyWave(v as Button)
                     currentInputConnection?.commitText(applyFancyFont(outText), 1)
                 }
             }
-            registerKey(btn, k.lowercase())
+            registerKey(btn, rowIdx, idx + 1, k.lowercase())
             row.addView(btn)
         }
 
         val delBtn = Button(this).apply {
             text = "⌫"
             textSize = 16f
-            setTextColor(keyTextColor)
+            setTextColor(theme.keyText)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.4f).apply {
                 setMargins(gap, gap, gap, gap)
             }
-            setPadding(0, 0, 0, 0)
+            setPadding(0, 0, 0, 8)
             setOnClickListener { v ->
                 playFeedback()
-                flashButton(v as Button)
+                triggerKeyWave(v as Button)
                 currentInputConnection?.deleteSurroundingText(1, 0)
             }
         }
-        registerKey(delBtn)
+        registerKey(delBtn, rowIdx, keys.size + 1)
         row.addView(delBtn)
         parent.addView(row)
     }
 
-    private fun addSpaceRow(parent: LinearLayout, heightPx: Int, gap: Int, keyBgColor: Int, keyTextColor: Int) {
+    private fun addSpaceRow(parent: LinearLayout, rowIdx: Int, heightPx: Int, gap: Int, theme: KeyboardTheme) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, heightPx)
         }
 
         val symBtn = Button(this).apply {
-            text = if (isSymbols) "ABC" else "123"
-            textSize = 13f
-            setTextColor(keyTextColor)
+            text = if (isSymbols) "ABC" else "?123"
+            textSize = 12f
+            setTextColor(theme.keyText)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.3f).apply {
                 setMargins(gap, gap, gap, gap)
             }
+            setPadding(0, 0, 0, 8)
             setOnClickListener {
                 playFeedback()
                 isSymbols = !isSymbols
                 setInputView(buildKeyboardView())
             }
         }
-        registerKey(symBtn)
+        registerKey(symBtn, rowIdx, 0)
 
         val commaBtn = Button(this).apply {
             text = ","
             textSize = 18f
-            setTextColor(keyTextColor)
+            setTextColor(theme.keyText)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.9f).apply {
                 setMargins(gap, gap, gap, gap)
             }
+            setPadding(0, 0, 0, 8)
             setOnClickListener { v ->
                 playFeedback()
-                flashButton(v as Button)
+                triggerKeyWave(v as Button)
                 currentInputConnection?.commitText(",", 1)
             }
         }
-        registerKey(commaBtn, ",")
+        registerKey(commaBtn, rowIdx, 1, ",")
 
         val emojiBtn = Button(this).apply {
-            text = "😊"
+            text = if (theme.symbolBadge.isNotEmpty()) theme.symbolBadge else "😊"
             textSize = 16f
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.0f).apply {
                 setMargins(gap, gap, gap, gap)
             }
+            setPadding(0, 0, 0, 8)
             setOnClickListener { v ->
                 playFeedback()
-                flashButton(v as Button)
-                currentInputConnection?.commitText("😊", 1)
+                triggerKeyWave(v as Button)
+                currentInputConnection?.commitText(if (theme.symbolBadge.isNotEmpty()) theme.symbolBadge else "😊", 1)
             }
         }
-        registerKey(emojiBtn)
+        registerKey(emojiBtn, rowIdx, 2)
 
         val spaceBtn = Button(this).apply {
             text = "ASHUㅤ1M࿐"
             isAllCaps = false
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(keyTextColor)
+            setTextColor(theme.keyText)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 3.2f).apply {
                 setMargins(gap, gap, gap, gap)
             }
+            setPadding(0, 0, 0, 8)
             setOnClickListener { v ->
                 playFeedback()
-                flashButton(v as Button)
+                triggerKeyWave(v as Button)
                 currentInputConnection?.commitText(" ", 1)
             }
         }
-        registerKey(spaceBtn, "space")
+        registerKey(spaceBtn, rowIdx, 4, "space")
 
         val dotBtn = Button(this).apply {
             text = "."
             textSize = 18f
-            setTextColor(keyTextColor)
+            setTextColor(theme.keyText)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 0.9f).apply {
                 setMargins(gap, gap, gap, gap)
             }
+            setPadding(0, 0, 0, 8)
             setOnClickListener { v ->
                 playFeedback()
-                flashButton(v as Button)
+                triggerKeyWave(v as Button)
                 currentInputConnection?.commitText(".", 1)
             }
         }
-        registerKey(dotBtn, ".")
+        registerKey(dotBtn, rowIdx, 6, ".")
 
         val enterBtn = Button(this).apply {
             text = "➤"
-            textSize = 16f
-            setTextColor(keyTextColor)
+            textSize = 17f
+            setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.4f).apply {
                 setMargins(gap, gap, gap, gap)
             }
+            setPadding(0, 0, 0, 8)
             setOnClickListener { v ->
                 playFeedback()
-                flashButton(v as Button)
+                triggerKeyWave(v as Button)
                 currentInputConnection?.let { ic -> triggerAutoSend(ic) }
             }
         }
-        registerKey(enterBtn, "enter")
+        registerKey(enterBtn, rowIdx, 8, "enter")
+        enterBtn.background = make3dAccentKeyDrawable(theme.accentTop, theme.accentBottom)
 
         row.addView(symBtn)
         row.addView(commaBtn)
@@ -869,6 +861,66 @@ class AshuKeyboardService : InputMethodService() {
         if (!sent) {
             currentIc.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
             currentIc.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+        }
+    }
+
+    private fun withAlpha(color: Int, alpha: Int): Int =
+        Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+
+    private fun make3dKeyDrawable(theme: KeyboardTheme, alpha: Int): Drawable {
+        if (!is3dKeyMode()) {
+            return GradientDrawable().apply {
+                setColor(withAlpha(theme.keyTop, alpha))
+                cornerRadius = 18f
+            }
+        }
+        val baseShadow = GradientDrawable().apply {
+            setColor(withAlpha(theme.keyShadow, (alpha * 0.92f).toInt().coerceIn(50, 255)))
+            cornerRadius = 22f
+        }
+        val topCap = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(withAlpha(theme.keyTop, alpha), withAlpha(theme.keyBottom, alpha))
+        ).apply {
+            cornerRadius = 18f
+            setStroke(2, withAlpha(Color.WHITE, (alpha * 0.55f).toInt().coerceIn(20, 180)))
+        }
+        return LayerDrawable(arrayOf(baseShadow, topCap)).apply {
+            setLayerInset(1, 2, 0, 2, 10)
+        }
+    }
+
+    private fun make3dWaveKeyDrawable(waveColor: Int, shadowColor: Int): Drawable {
+        val baseShadow = GradientDrawable().apply {
+            setColor(shadowColor)
+            cornerRadius = 22f
+        }
+        val topCap = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(waveColor, withAlpha(waveColor, 200))
+        ).apply {
+            cornerRadius = 18f
+            setStroke(3, Color.WHITE)
+        }
+        return LayerDrawable(arrayOf(baseShadow, topCap)).apply {
+            setLayerInset(1, 2, 0, 2, 10)
+        }
+    }
+
+    private fun make3dAccentKeyDrawable(topColor: Int, bottomDepthColor: Int): Drawable {
+        val baseShadow = GradientDrawable().apply {
+            setColor(bottomDepthColor)
+            cornerRadius = 22f
+        }
+        val topCap = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(topColor, bottomDepthColor)
+        ).apply {
+            cornerRadius = 18f
+            setStroke(2, withAlpha(Color.WHITE, 140))
+        }
+        return LayerDrawable(arrayOf(baseShadow, topCap)).apply {
+            setLayerInset(1, 2, 0, 2, 10)
         }
     }
 
@@ -1074,7 +1126,6 @@ class AshuKeyboardService : InputMethodService() {
 
     private fun stopBattle() {
         isBattleRunning = false
-        clearKeyHighlight()
         handler.removeCallbacks(battleRunnable)
     }
 
@@ -1095,20 +1146,8 @@ class AshuKeyboardService : InputMethodService() {
         }
     }
 
-    private fun makeKeyDrawable(
-        color: Int,
-        strokeColor: Int = Color.TRANSPARENT,
-        strokeWidth: Int = 0
-    ): GradientDrawable = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = 18f
-        if (strokeWidth > 0 && strokeColor != Color.TRANSPARENT) {
-            setStroke(strokeWidth, strokeColor)
-        }
-    }
-
     override fun onDestroy() {
-        handler.removeCallbacks(ledWaveRunnable)
+        handler.removeCallbacks(rippleRunnable)
         stopBattle()
         super.onDestroy()
     }
