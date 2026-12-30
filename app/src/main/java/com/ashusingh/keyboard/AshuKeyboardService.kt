@@ -23,6 +23,7 @@ import android.os.Vibrator
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.Button
@@ -125,7 +126,7 @@ class AshuKeyboardService : InputMethodService() {
         KeyboardTheme("Ashu VIP Special", c("#0B001A"), c("#3B0764"), c("#1E1B4B"), c("#0F172A"), c("#000000"), c("#FFFFFF"), c("#FF007F"), c("#00DFD8"), listOf(c("#FF007F"), c("#00DFD8"), c("#FACC15"), c("#10B981"), c("#A855F7")), "👑")
     )
 
-    // Full-Keyboard 3D Ripple Wave (Kahii bhi button dabane par pure keyboard mein 3D color daudega)
+    // Full-Keyboard 3D Ripple Wave
     private val rippleRunnable = object : Runnable {
         override fun run() {
             val origin = rippleOrigin ?: return
@@ -222,6 +223,18 @@ class AshuKeyboardService : InputMethodService() {
         }
     }
 
+    private fun updateKeepScreenOn(enable: Boolean) {
+        try {
+            val win = window?.window ?: return
+            if (enable) {
+                win.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                win.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun is3dKeyMode(): Boolean = prefs.getBoolean("key_3d_mode", true)
     private fun currentThemeIndex(): Int = prefs.getInt("theme_50_idx", 0).coerceIn(0, themes50.lastIndex)
     private fun currentTheme(): KeyboardTheme = themes50[currentThemeIndex()]
@@ -253,6 +266,9 @@ class AshuKeyboardService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        if (isBattleRunning) {
+            updateKeepScreenOn(true)
+        }
         setInputView(buildKeyboardView())
     }
 
@@ -1120,15 +1136,18 @@ class AshuKeyboardService : InputMethodService() {
                 currentLineIndex = 0
                 currentCharIndex = 0
                 isBattleRunning = true
+                updateKeepScreenOn(true)
                 handler.post(battleRunnable)
             }
         } catch (_: Exception) {
             isBattleRunning = false
+            updateKeepScreenOn(false)
         }
     }
 
     private fun stopBattle() {
         isBattleRunning = false
+        updateKeepScreenOn(false)
         handler.removeCallbacks(battleRunnable)
     }
 
